@@ -1,0 +1,6 @@
+{
+  "name": "Marko King Android Studio",
+  "description": "Complete Android application workspace, live mobile WebView preview, and release APK build suite for https://markoking.free.nf/",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Marko King</string>
+    <string name="offline_message">Offline mode. Connect to internet to sync latest channels.</string>
+    <string name="offline_cached_mode">Offline: Playing saved channels from local cache.</string>
+    <string name="still_offline">Still offline. Please check your Wi-Fi or mobile data.</string>
+
+    <string name="exit_dialog_title">Exit Marko King?</string>
+    <string name="exit_dialog_message">Are you sure you want to close the application?</string>
+    <string name="exit_dialog_stay">Stay</string>
+    <string name="exit_dialog_exit">Exit</string>
+</resources>

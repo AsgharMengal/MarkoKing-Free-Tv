@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="200dp"
+        android:background="@color/marko_black"
+        android:padding="10dp">
+
+        <LinearLayout
+            android:id="@+id/chatMessagesContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+
+    <EditText
+        android:id="@+id/etChatWhatsapp"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_search_input"
+        android:hint="WhatsApp Number (optional)"
+        android:inputType="phone"
+        android:paddingHorizontal="12dp"
+        android:textColor="@color/marko_white"
+        android:textColorHint="@color/marko_muted"
+        android:textSize="13sp" />
+
+    <EditText
+        android:id="@+id/etChatMessage"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_search_input"
+        android:hint="Write feedback or channel request…"
+        android:inputType="textMultiLine"
+        android:paddingHorizontal="12dp"
+        android:textColor="@color/marko_white"
+        android:textColorHint="@color/marko_muted"
+        android:textSize="13sp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnSendChat"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="10dp"
+        android:text="Send Message to Admin"
+        android:textAllCaps="false"
+        android:textColor="@color/marko_black"
+        android:textStyle="bold" />
+</LinearLayout>

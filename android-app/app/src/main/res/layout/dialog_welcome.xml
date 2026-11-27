@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="22dp">
+
+        <com.google.android.material.imageview.ShapeableImageView
+            android:layout_width="76dp"
+            android:layout_height="76dp"
+            android:contentDescription="@string/app_name"
+            android:scaleType="centerCrop"
+            android:src="@drawable/splash_logo"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.MarkoKing.Logo" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:letterSpacing="0.12"
+            android:text="WELCOME"
+            android:textColor="@color/marko_cyan"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="MarkoKING TV"
+            android:textColor="@color/marko_white"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvWelcomeUserInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_search_input"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="6dp"
+            android:text="Welcome! Live Sports &amp; TV Channels"
+            android:textColor="@color/marko_cyan"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_search_input"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Pro Player Controls:"
+                android:textColor="@color/marko_white"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingExtra="4dp"
+                android:text="• Left Swipe: Screen Brightness\n• Right Swipe: Audio Volume\n• Long Press: 2.0x Fast Speed Boost\n• Auto-Rotate: Automatic Landscape Fullscreen\n• Auto Quality: Built-in Adaptive HD Streaming"
+                android:textColor="@color/marko_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnWelcomeWhatsapp"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:text="WhatsApp"
+                android:textAllCaps="false"
+                android:textColor="@color/marko_cyan"
+                android:textSize="12sp"
+                app:cornerRadius="10dp"
+                app:strokeColor="@color/marko_cyan" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnWelcomeShare"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Share App"
+                android:textAllCaps="false"
+                android:textColor="@color/marko_white"
+                android:textSize="12sp"
+                app:cornerRadius="10dp"
+                app:strokeColor="@color/marko_border" />
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/cbDontShowWelcome"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Don't show welcome screen on startup"
+            android:textColor="@color/marko_muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

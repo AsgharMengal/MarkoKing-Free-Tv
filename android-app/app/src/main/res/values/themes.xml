@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MarkoKing.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/marko_black</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.MarkoKing</item>
+    </style>
+
+    <style name="Theme.MarkoKing" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/marko_cyan</item>
+        <item name="colorOnPrimary">@color/marko_black</item>
+        <item name="colorSurface">@color/marko_surface</item>
+        <item name="colorOnSurface">@color/marko_white</item>
+        <item name="android:colorBackground">@color/marko_black</item>
+        <item name="android:statusBarColor">@color/marko_black</item>
+        <item name="android:navigationBarColor">@color/marko_black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="ShapeAppearance.MarkoKing.Logo" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">22%</item>
+    </style>
+
+    <style name="ThemeOverlay.MarkoKing.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/marko_surface</item>
+        <item name="colorOnSurface">@color/marko_white</item>
+        <item name="colorPrimary">@color/marko_cyan</item>
+    </style>
+</resources>
