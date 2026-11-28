@@ -159,7 +159,7 @@ async function createServer() {
       const zipPath = path.resolve(__dirname, 'public/marko-king-android-project.zip');
       const zipSize = fs.existsSync(zipPath) ? fs.statSync(zipPath).size : 0;
       res.json({
-        appName: 'Marko King',
+        appName: 'MarkoKING Live Tv',
         packageId: 'com.markoking.livetv',
         targetUrl: 'https://markoking.free.nf/',
         compileSdk: 35,

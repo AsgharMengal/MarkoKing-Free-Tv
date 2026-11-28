@@ -8,7 +8,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Welcome to Marko King"
+        android:text="Welcome to MarkoKING Live Tv"
         android:textColor="@color/marko_cyan"
         android:textSize="18sp"
         android:textStyle="bold" />

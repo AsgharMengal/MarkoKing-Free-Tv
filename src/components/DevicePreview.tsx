@@ -65,19 +65,37 @@ const CATEGORIES = [
 
 const SPEEDS = [0.5, 1.0, 1.25, 1.5, 2.0];
 
-function getAutoChannelUrl(ch: ApiChannel | null, kbPerSec: number): { url: string | null; tier: string } {
-  if (!ch) return { url: null, tier: 'Auto' };
+function getOrderedChannelUrls(ch: ApiChannel | null, kbPerSec: number): { url: string; tier: string }[] {
+  if (!ch) return [];
   const b = (ch.base_link || '').trim();
   const m = (ch.main_link || '').trim();
   const f = (ch.fast_link || '').trim();
-  if (b && !b.endsWith('.m3u8')) {
-    if (kbPerSec <= 0 || kbPerSec >= 220) return { url: `${b}H/chunks.m3u8`, tier: 'Full HD' };
-    if (kbPerSec >= 90) return { url: `${b}M/chunks.m3u8`, tier: 'Normal' };
-    return { url: `${b}L/chunks.m3u8`, tier: 'Low' };
+  const highUrl = b && !b.endsWith('.m3u8') ? `${b}H/chunks.m3u8` : m || b;
+  const normalUrl = b && !b.endsWith('.m3u8') ? `${b}M/chunks.m3u8` : m || b;
+  const lowUrl = b && !b.endsWith('.m3u8') ? `${b}L/chunks.m3u8` : m || b;
+
+  const ordered: { url: string; tier: string }[] = [];
+  const seen = new Set<string>();
+  const add = (url: string | undefined, tier: string) => {
+    const clean = (url || '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      ordered.push({ url: clean, tier });
+    }
+  };
+
+  if (kbPerSec <= 0 || kbPerSec >= 220) {
+    add(highUrl, 'Full HD');
+  } else if (kbPerSec >= 90) {
+    add(normalUrl, 'Normal');
+  } else {
+    add(lowUrl, 'Low');
   }
-  const url = m || b || f || null;
-  const tier = kbPerSec <= 0 || kbPerSec >= 220 ? 'Full HD' : kbPerSec >= 90 ? 'Normal' : 'Low';
-  return { url, tier };
+  add(f, 'Fast');
+  add(normalUrl, 'Normal');
+  add(highUrl, 'Full HD');
+  add(lowUrl, 'Low');
+  return ordered;
 }
 
 function getChannelProbeUrls(ch: ApiChannel): string[] {
@@ -172,6 +190,7 @@ export default function DevicePreview() {
   const pendingTimerRef = useRef<number | null>(null);
   const bytesThisSecondRef = useRef(0);
   const lastEstimatedBpsRef = useRef(0);
+  const verifiedOnlineAtRef = useRef<Record<string, number>>({});
 
   const getSlotVideo = (slot: 0 | 1) => (slot === 0 ? videoRefA.current : videoRefB.current);
   const getSlotHls = (slot: 0 | 1) => (slot === 0 ? hlsRefA.current : hlsRefB.current);
@@ -211,10 +230,15 @@ export default function DevicePreview() {
     const prioritized = [...list].sort((a, b) => (a.network === network ? 0 : 1) - (b.network === network ? 0 : 1));
     setChannelStatuses((prev) => {
       const next = { ...prev };
+      let changed = false;
       prioritized.forEach((ch) => {
-        next[`${ch.network}_${ch.id}`] = 'checking';
+        const key = `${ch.network}_${ch.id}`;
+        if (!next[key]) {
+          next[key] = 'checking';
+          changed = true;
+        }
       });
-      return next;
+      return changed ? next : prev;
     });
 
     const chunkSize = 10;
@@ -232,9 +256,14 @@ export default function DevicePreview() {
       );
 
       const immediateUpdates: Record<string, 'online' | 'offline'> = {};
+      const now = Date.now();
       for (const item of directResults) {
-        if (item.direct === 'online' || item.direct === 'offline') {
-          immediateUpdates[item.key] = item.direct;
+        if (item.direct === 'online') {
+          verifiedOnlineAtRef.current[item.key] = now;
+          immediateUpdates[item.key] = 'online';
+        } else if (item.direct === 'offline') {
+          const recentlyLive = now - (verifiedOnlineAtRef.current[item.key] || 0) < 300_000;
+          immediateUpdates[item.key] = recentlyLive ? 'online' : 'offline';
         } else {
           fallbackNeeded.push({ key: item.key, urls: item.urls });
         }
@@ -253,7 +282,19 @@ export default function DevicePreview() {
           if (res.ok) {
             const data = await res.json();
             if (data?.statuses) {
-              setChannelStatuses((prev) => ({ ...prev, ...data.statuses }));
+              const merged: Record<string, 'online' | 'offline' | 'geo_blocked'> = {};
+              const ts = Date.now();
+              for (const [k, v] of Object.entries(data.statuses as Record<string, 'online' | 'offline' | 'geo_blocked'>)) {
+                if (v === 'online') {
+                  verifiedOnlineAtRef.current[k] = ts;
+                  merged[k] = 'online';
+                } else if (v === 'offline' && ts - (verifiedOnlineAtRef.current[k] || 0) < 300_000) {
+                  merged[k] = 'online';
+                } else {
+                  merged[k] = v;
+                }
+              }
+              setChannelStatuses((prev) => ({ ...prev, ...merged }));
             }
           }
         } catch {
@@ -340,10 +381,10 @@ export default function DevicePreview() {
         | { app_version?: string; apk_url?: string; update_url?: string; download_url?: string; message?: string }
         | undefined;
       const dlUrl = vInfo?.apk_url || vInfo?.update_url || vInfo?.download_url;
-      if (vInfo?.app_version && vInfo.app_version !== '2.0.0') {
+      if (vInfo?.app_version && vInfo.app_version !== '2.0.1') {
         setAutoUpdateModal({
           version: vInfo.app_version,
-          message: vInfo.message || 'New Marko King update available from markoking.free.nf',
+          message: vInfo.message || 'New MarkoKING Live Tv update available from markoking.free.nf',
           url: dlUrl,
         });
       }
@@ -459,11 +500,12 @@ export default function DevicePreview() {
     }
     setPendingChannel(null);
     destroySlot((1 - slot) as 0 | 1);
-    destroySlot(slot);
 
-    const { url: streamUrl, tier } = getAutoChannelUrl(ch, netKbPerSec);
-    if (!streamUrl) return;
-    setAutoTierLabel(tier);
+    const queue = getOrderedChannelUrls(ch, netKbPerSec);
+    if (queue.length === 0) return;
+
+    let queueIdx = 0;
+    const activeKey = `${ch.network}_${ch.id}`;
     setActiveChannel(ch);
     setIsPlaying(false);
     setStreamStatus('loading');
@@ -480,80 +522,97 @@ export default function DevicePreview() {
       });
     }, 140);
 
-    const activeKey = `${ch.network}_${ch.id}`;
+    const tryCandidate = (idx: number) => {
+      destroySlot(slot);
+      const { url: streamUrl, tier } = queue[idx];
+      setAutoTierLabel(tier);
 
-    if (Hls.isSupported() && streamUrl.includes('.m3u8')) {
-      const hls = new Hls({ enableWorker: true, startLevel: -1 });
-      setSlotHls(slot, hls);
-      hls.loadSource(streamUrl);
-      hls.attachMedia(video);
+      if (Hls.isSupported() && streamUrl.includes('.m3u8')) {
+        const hls = new Hls({ enableWorker: true, startLevel: -1, liveSyncDurationCount: 2 });
+        setSlotHls(slot, hls);
+        hls.loadSource(streamUrl);
+        hls.attachMedia(video);
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-        window.clearInterval(tick);
-        const mapped = data.levels
-          .map((lvl, index) => ({ index, height: lvl.height || 0, bitrate: lvl.bitrate || 0 }))
-          .filter((l) => l.height > 0);
-        setHlsLevels(mapped);
-        setChannelStatuses((prev) => ({ ...prev, [activeKey]: 'online' }));
-        setStreamStatus('ready');
-        video.volume = isMuted ? 0 : volume / 100;
-        video.playbackRate = boost2x ? 2.0 : speed;
+        hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+          window.clearInterval(tick);
+          const mapped = data.levels
+            .map((lvl, index) => ({ index, height: lvl.height || 0, bitrate: lvl.bitrate || 0 }))
+            .filter((l) => l.height > 0);
+          setHlsLevels(mapped);
+          verifiedOnlineAtRef.current[activeKey] = Date.now();
+          setChannelStatuses((prev) => ({ ...prev, [activeKey]: 'online' }));
+          setStreamStatus('ready');
+          video.volume = isMuted ? 0 : volume / 100;
+          video.playbackRate = boost2x ? 2.0 : speed;
+          video
+            .play()
+            .then(() => {
+              setIsPlaying(true);
+              setLoadingPercent(100);
+              window.setTimeout(() => setLoadingPercent(null), 160);
+            })
+            .catch(() => {
+              setIsPlaying(false);
+              setLoadingPercent(null);
+            });
+        });
+
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+          const lvl = hls.levels[data.level];
+          if (lvl?.height) setAutoDetectedHeight(lvl.height);
+          if (lvl?.bitrate) lastEstimatedBpsRef.current = lvl.bitrate;
+        });
+
+        hls.on(Hls.Events.FRAG_LOADED, (_evt, data) => {
+          const loaded = data?.frag?.stats?.total || 0;
+          if (loaded > 0) {
+            bytesThisSecondRef.current += loaded;
+          }
+        });
+
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (data.fatal) {
+            if (queueIdx + 1 < queue.length) {
+              queueIdx += 1;
+              tryCandidate(queueIdx);
+              return;
+            }
+            window.clearInterval(tick);
+            setLoadingPercent(null);
+            setIsPlaying(false);
+            setStreamStatus('blocked');
+            if (data.response?.code === 403) {
+              setChannelStatuses((prev) => ({ ...prev, [activeKey]: 'geo_blocked' }));
+            }
+          }
+        });
+      } else {
+        video.src = streamUrl;
         video
           .play()
           .then(() => {
+            window.clearInterval(tick);
+            verifiedOnlineAtRef.current[activeKey] = Date.now();
+            setChannelStatuses((prev) => ({ ...prev, [activeKey]: 'online' }));
+            setLoadingPercent(null);
+            setStreamStatus('ready');
             setIsPlaying(true);
-            setLoadingPercent(100);
-            window.setTimeout(() => setLoadingPercent(null), 160);
           })
           .catch(() => {
-            setIsPlaying(false);
+            if (queueIdx + 1 < queue.length) {
+              queueIdx += 1;
+              tryCandidate(queueIdx);
+              return;
+            }
+            window.clearInterval(tick);
             setLoadingPercent(null);
+            setIsPlaying(false);
+            setStreamStatus('blocked');
           });
-      });
+      }
+    };
 
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
-        const lvl = hls.levels[data.level];
-        if (lvl?.height) setAutoDetectedHeight(lvl.height);
-        if (lvl?.bitrate) lastEstimatedBpsRef.current = lvl.bitrate;
-      });
-
-      hls.on(Hls.Events.FRAG_LOADED, (_evt, data) => {
-        const loaded = data?.frag?.stats?.total || 0;
-        if (loaded > 0) {
-          bytesThisSecondRef.current += loaded;
-        }
-      });
-
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          window.clearInterval(tick);
-          setLoadingPercent(null);
-          setIsPlaying(false);
-          setStreamStatus('blocked');
-          setChannelStatuses((prev) => ({
-            ...prev,
-            [activeKey]: data.response?.code === 403 ? 'geo_blocked' : 'offline',
-          }));
-        }
-      });
-    } else {
-      video.src = streamUrl;
-      video
-        .play()
-        .then(() => {
-          window.clearInterval(tick);
-          setChannelStatuses((prev) => ({ ...prev, [activeKey]: 'online' }));
-          setLoadingPercent(null);
-          setStreamStatus('ready');
-          setIsPlaying(true);
-        })
-        .catch(() => {
-          window.clearInterval(tick);
-          setLoadingPercent(null);
-          setIsPlaying(false);
-          setStreamStatus('blocked');
-        });
-    }
+    tryCandidate(0);
   };
 
   /**
@@ -575,8 +634,8 @@ export default function DevicePreview() {
       return;
     }
 
-    const { url: streamUrl, tier } = getAutoChannelUrl(ch, netKbPerSec);
-    if (!streamUrl) return;
+    const queue = getOrderedChannelUrls(ch, netKbPerSec);
+    if (queue.length === 0) return;
 
     const standbySlot = (1 - oldSlot) as 0 | 1;
     const standbyVideo = getSlotVideo(standbySlot);
@@ -589,7 +648,6 @@ export default function DevicePreview() {
       window.clearInterval(pendingTimerRef.current);
       pendingTimerRef.current = null;
     }
-    destroySlot(standbySlot);
 
     setPendingChannel(ch);
     setPendingPercent(14);
@@ -598,8 +656,9 @@ export default function DevicePreview() {
     }, 150);
 
     const standbyKey = `${ch.network}_${ch.id}`;
+    let queueIdx = 0;
 
-    const promoteToLive = (levels: { index: number; height: number; bitrate: number }[]) => {
+    const promoteToLive = (levels: { index: number; height: number; bitrate: number }[], tier: string) => {
       if (pendingTimerRef.current) {
         window.clearInterval(pendingTimerRef.current);
         pendingTimerRef.current = null;
@@ -617,76 +676,93 @@ export default function DevicePreview() {
       setPendingChannel(null);
       setStreamStatus('ready');
       setIsPlaying(true);
+      verifiedOnlineAtRef.current[standbyKey] = Date.now();
       setChannelStatuses((prev) => ({ ...prev, [standbyKey]: 'online' }));
       destroySlot(oldSlot);
     };
 
-    if (Hls.isSupported() && streamUrl.includes('.m3u8')) {
-      const hls = new Hls({ enableWorker: true, startLevel: -1 });
-      setSlotHls(standbySlot, hls);
-      standbyVideo.muted = true;
-      hls.loadSource(streamUrl);
-      hls.attachMedia(standbyVideo);
+    const tryStandbyCandidate = (idx: number) => {
+      destroySlot(standbySlot);
+      const { url: streamUrl, tier } = queue[idx];
 
-      let mappedLevels: { index: number; height: number; bitrate: number }[] = [];
+      if (Hls.isSupported() && streamUrl.includes('.m3u8')) {
+        const hls = new Hls({ enableWorker: true, startLevel: -1, liveSyncDurationCount: 2 });
+        setSlotHls(standbySlot, hls);
+        standbyVideo.muted = true;
+        hls.loadSource(streamUrl);
+        hls.attachMedia(standbyVideo);
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-        mappedLevels = data.levels
-          .map((lvl, index) => ({ index, height: lvl.height || 0, bitrate: lvl.bitrate || 0 }))
-          .filter((l) => l.height > 0);
+        let mappedLevels: { index: number; height: number; bitrate: number }[] = [];
+
+        hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+          mappedLevels = data.levels
+            .map((lvl, index) => ({ index, height: lvl.height || 0, bitrate: lvl.bitrate || 0 }))
+            .filter((l) => l.height > 0);
+          standbyVideo
+            .play()
+            .then(() => {
+              promoteToLive(mappedLevels, tier);
+            })
+            .catch(() => {
+              promoteToLive(mappedLevels, tier);
+            });
+        });
+
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+          if (activeSlotRef.current !== standbySlot) return;
+          const lvl = hls.levels[data.level];
+          if (lvl?.height) setAutoDetectedHeight(lvl.height);
+          if (lvl?.bitrate) lastEstimatedBpsRef.current = lvl.bitrate;
+        });
+
+        hls.on(Hls.Events.FRAG_LOADED, (_evt, data) => {
+          const loaded = data?.frag?.stats?.total || 0;
+          if (loaded > 0) bytesThisSecondRef.current += loaded;
+        });
+
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (data.fatal) {
+            if (queueIdx + 1 < queue.length) {
+              queueIdx += 1;
+              tryStandbyCandidate(queueIdx);
+              return;
+            }
+            if (pendingTimerRef.current) {
+              window.clearInterval(pendingTimerRef.current);
+              pendingTimerRef.current = null;
+            }
+            destroySlot(standbySlot);
+            setPendingChannel(null);
+            if (data.response?.code === 403) {
+              setChannelStatuses((prev) => ({ ...prev, [standbyKey]: 'geo_blocked' }));
+            }
+            showToast(`${ch.name} unavailable — keeping ${activeChannel?.name} live`);
+          }
+        });
+      } else {
+        standbyVideo.muted = true;
+        standbyVideo.src = streamUrl;
         standbyVideo
           .play()
-          .then(() => {
-            promoteToLive(mappedLevels);
-          })
+          .then(() => promoteToLive([], tier))
           .catch(() => {
-            promoteToLive(mappedLevels);
+            if (queueIdx + 1 < queue.length) {
+              queueIdx += 1;
+              tryStandbyCandidate(queueIdx);
+              return;
+            }
+            if (pendingTimerRef.current) {
+              window.clearInterval(pendingTimerRef.current);
+              pendingTimerRef.current = null;
+            }
+            destroySlot(standbySlot);
+            setPendingChannel(null);
+            showToast(`${ch.name} unavailable — keeping ${activeChannel?.name} live`);
           });
-      });
+      }
+    };
 
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
-        if (activeSlotRef.current !== standbySlot) return;
-        const lvl = hls.levels[data.level];
-        if (lvl?.height) setAutoDetectedHeight(lvl.height);
-        if (lvl?.bitrate) lastEstimatedBpsRef.current = lvl.bitrate;
-      });
-
-      hls.on(Hls.Events.FRAG_LOADED, (_evt, data) => {
-        const loaded = data?.frag?.stats?.total || 0;
-        if (loaded > 0) bytesThisSecondRef.current += loaded;
-      });
-
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          if (pendingTimerRef.current) {
-            window.clearInterval(pendingTimerRef.current);
-            pendingTimerRef.current = null;
-          }
-          destroySlot(standbySlot);
-          setPendingChannel(null);
-          setChannelStatuses((prev) => ({
-            ...prev,
-            [standbyKey]: data.response?.code === 403 ? 'geo_blocked' : 'offline',
-          }));
-          showToast(`${ch.name} unavailable — keeping ${activeChannel?.name} live`);
-        }
-      });
-    } else {
-      standbyVideo.muted = true;
-      standbyVideo.src = streamUrl;
-      standbyVideo
-        .play()
-        .then(() => promoteToLive([]))
-        .catch(() => {
-          if (pendingTimerRef.current) {
-            window.clearInterval(pendingTimerRef.current);
-            pendingTimerRef.current = null;
-          }
-          destroySlot(standbySlot);
-          setPendingChannel(null);
-          showToast(`${ch.name} unavailable — keeping ${activeChannel?.name} live`);
-        });
-    }
+    tryStandbyCandidate(0);
   };
 
   useEffect(() => {
@@ -732,7 +808,9 @@ export default function DevicePreview() {
 
   const handleZapChannel = (delta: number) => {
     if (isLocked || filteredChannels.length === 0) return;
-    const idx = filteredChannels.findIndex((c) => c.id === activeChannel?.id);
+    const idx = filteredChannels.findIndex(
+      (c) => c.id === activeChannel?.id && c.network === activeChannel?.network
+    );
     const nextIdx = idx === -1 ? 0 : (idx + delta + filteredChannels.length) % filteredChannels.length;
     requestChannelSwitch(filteredChannels[nextIdx]);
   };
@@ -845,7 +923,7 @@ export default function DevicePreview() {
             Auto-Rotate · Pro Media3 1.5.1 · Smart Network Auto HD
           </p>
           <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-white [text-wrap:balance]">
-            Marko King Native Live TV &amp; MX Player App
+            MarkoKING Live Tv &amp; MX Pro App
           </h1>
           <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
             Powered by dual hardware-accelerated Media3 ExoPlayer 1.5.1 slots: keeps the current channel playing live until the next channel is ready, auto-syncs new channels &amp; updates from the website API, and shows live Online/Offline badges with an animated MarkoKING Live TV bubbles backdrop.
@@ -987,8 +1065,8 @@ export default function DevicePreview() {
           {!isLandscape && (
             <div className="h-12 bg-[#11151E] px-3 flex items-center justify-between gap-2 border-b border-slate-800/80 shrink-0 relative z-30">
               <div className="flex items-center gap-2 min-w-0">
-                <img src="/marko-icon-192.png" alt="Marko King" className="w-7 h-7 rounded-lg object-cover shrink-0" />
-                <span className="text-sm font-semibold text-white truncate">Marko King</span>
+                <img src="/marko-icon-192.png" alt="MarkoKING Live Tv" className="w-7 h-7 rounded-lg object-cover shrink-0" />
+                <span className="text-sm font-semibold text-white truncate">MarkoKING Live Tv</span>
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
@@ -1029,7 +1107,7 @@ export default function DevicePreview() {
                           setShowThreeDotMenu(false);
                           const shareUrl = 'https://markoking.free.nf/';
                           if (navigator.share) {
-                            navigator.share({ title: 'Marko King Live TV', url: shareUrl }).catch(() => {});
+                            navigator.share({ title: 'MarkoKING Live Tv', url: shareUrl }).catch(() => {});
                           } else if (navigator.clipboard) {
                             navigator.clipboard.writeText(shareUrl).catch(() => {});
                           }
@@ -1424,7 +1502,7 @@ export default function DevicePreview() {
                 ) : (
                   <div className="grid grid-cols-3 gap-2">
                     {filteredChannels.map((ch) => {
-                      const active = activeChannel?.id === ch.id;
+                      const active = activeChannel?.id === ch.id && activeChannel?.network === ch.network;
                       const isFav = favorites.includes(ch.id);
                       const statusKey = `${ch.network}_${ch.id}`;
                       const chStatus = channelStatuses[statusKey] || 'checking';
@@ -1514,8 +1592,8 @@ export default function DevicePreview() {
           {/* Splash Overlay */}
           {stage === 'splash' && (
             <div className="absolute inset-0 z-40 bg-black flex flex-col items-center justify-center">
-              <img src="/marko-icon-192.png" alt="Marko King" className="w-24 h-24 rounded-2xl object-cover" />
-              <span className="mt-4 text-lg font-semibold text-white">Marko King</span>
+              <img src="/marko-icon-192.png" alt="MarkoKING Live Tv" className="w-24 h-24 rounded-2xl object-cover" />
+              <span className="mt-4 text-lg font-semibold text-white">MarkoKING Live Tv</span>
               <span className="mt-1 text-xs text-cyan-400">Syncing Website Channels…</span>
             </div>
           )}
@@ -1524,10 +1602,10 @@ export default function DevicePreview() {
           {showWelcome && stage === 'live' && (
             <div className="absolute inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
               <div className="w-full max-w-[300px] rounded-2xl bg-[#141923] border border-cyan-400/35 p-5 text-center space-y-3 shadow-2xl">
-                <img src="/marko-icon-192.png" alt="Marko King" className="w-16 h-16 rounded-2xl mx-auto object-cover" />
+                <img src="/marko-icon-192.png" alt="MarkoKING Live Tv" className="w-16 h-16 rounded-2xl mx-auto object-cover" />
                 <div>
                   <div className="text-[10px] font-bold tracking-widest text-cyan-400">WELCOME</div>
-                  <div className="text-lg font-bold text-white">MarkoKING TV</div>
+                  <div className="text-lg font-bold text-white">MarkoKING Live Tv</div>
                   <div className="mt-1 inline-block px-3 py-1 rounded-lg bg-[#090B0F] border border-slate-800 text-[11px] text-cyan-300 font-medium">
                     {totalUsers > 0 ? `${totalUsers} Family Members` : 'Live Sports & TV Ready'}
                   </div>
@@ -1599,7 +1677,7 @@ export default function DevicePreview() {
           {showExitDialog && (
             <div className="absolute inset-0 z-50 bg-black/75 flex items-center justify-center p-6">
               <div className="w-full max-w-[270px] rounded-2xl bg-[#161B24] border border-slate-700 p-5">
-                <h4 className="text-sm font-semibold text-white">Exit Marko King?</h4>
+                <h4 className="text-sm font-semibold text-white">Exit MarkoKING Live Tv?</h4>
                 <p className="mt-1.5 text-xs text-slate-300">Are you sure you want to close the application?</p>
                 <div className="mt-4 flex justify-end gap-2">
                   <button
@@ -1630,7 +1708,7 @@ export default function DevicePreview() {
             <div className="absolute inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
               <div className="w-full max-w-[290px] rounded-2xl bg-[#141923] border border-cyan-400/45 p-5 space-y-3 shadow-2xl">
                 <div className="text-[10px] font-bold tracking-widest text-cyan-400">AUTO UPDATE AVAILABLE</div>
-                <div className="text-base font-bold text-white">Marko King v{autoUpdateModal.version}</div>
+                <div className="text-base font-bold text-white">MarkoKING Live Tv v{autoUpdateModal.version}</div>
                 <p className="text-xs text-slate-300 leading-relaxed">{autoUpdateModal.message}</p>
                 <div className="flex justify-end gap-2 pt-1">
                   <button

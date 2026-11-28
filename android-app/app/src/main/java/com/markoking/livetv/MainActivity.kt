@@ -54,7 +54,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -95,13 +95,18 @@ class MainActivity : AppCompatActivity() {
 
     private var playerA: ExoPlayer? = null
     private var playerB: ExoPlayer? = null
+    private var trackSelectorA: DefaultTrackSelector? = null
+    private var trackSelectorB: DefaultTrackSelector? = null
     private var activeSlot: Int = 0
     private val player: ExoPlayer?
         get() = if (activeSlot == 0) playerA else playerB
     private val standbyPlayer: ExoPlayer?
         get() = if (activeSlot == 0) playerB else playerA
+    private val activeTrackSelector: DefaultTrackSelector?
+        get() = if (activeSlot == 0) trackSelectorA else trackSelectorB
+    private val standbyTrackSelector: DefaultTrackSelector?
+        get() = if (activeSlot == 0) trackSelectorB else trackSelectorA
 
-    private lateinit var trackSelector: DefaultTrackSelector
     private lateinit var bandwidthMeter: DefaultBandwidthMeter
 
     private var allChannels: List<RawChannel> = emptyList()
@@ -111,6 +116,10 @@ class MainActivity : AppCompatActivity() {
     private var pendingUrl: String? = null
     private var pendingTierLabel: String = "Auto"
     private var pendingSwitchPercent: Int = 0
+    private var activeFailoverQueue: List<Pair<String, String>> = emptyList()
+    private var activeFailoverIndex: Int = 0
+    private var pendingFailoverQueue: List<Pair<String, String>> = emptyList()
+    private var pendingFailoverIndex: Int = 0
     private var hasLiveVideoFrame: Boolean = false
     private var selectedCategory: String = "all"
     private var selectedQualityLabel: String = "Auto"
@@ -198,6 +207,7 @@ class MainActivity : AppCompatActivity() {
     private var lastAutoSyncAtMs: Long = 0L
     private var updateDialogShownForVersion: String = ""
     private val channelStatusMap = mutableMapOf<String, ChannelStatus>()
+    private val verifiedOnlineAtMap = mutableMapOf<String, Long>()
 
     private var lastRxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
     private var lastSpeedTickMs: Long = 0L
@@ -325,50 +335,70 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupPlayer() {
         bandwidthMeter = DefaultBandwidthMeter.Builder(this).build()
-        val adaptiveFactory = AdaptiveTrackSelection.Factory(
-            2_000, // minDurationForQualityIncreaseMs: fast upgrade to Full HD when net is fast
-            3_000, // maxDurationForQualityDecreaseMs: fast drop if bandwidth dips
-            3_000, // minDurationToRetainAfterDiscardMs
-            0.80f  // bandwidthFraction
-        )
-        trackSelector = DefaultTrackSelector(this, adaptiveFactory)
-        trackSelector.setParameters(
-            trackSelector.buildUponParameters()
-                .setAllowVideoMixedMimeTypeAdaptiveness(true)
-                .setAllowVideoNonSeamlessAdaptiveness(true)
-        )
+
+        fun createDedicatedTrackSelector(): DefaultTrackSelector {
+            val adaptiveFactory = AdaptiveTrackSelection.Factory(
+                1_500, // Fast upgrade to Full HD when net is fast
+                2_500, // Fast step-down if bandwidth dips
+                2_500,
+                0.82f
+            )
+            return DefaultTrackSelector(this, adaptiveFactory).apply {
+                setParameters(
+                    buildUponParameters()
+                        .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                        .setAllowVideoNonSeamlessAdaptiveness(true)
+                )
+            }
+        }
+
+        fun createFastLoadControl(): DefaultLoadControl {
+            // Ultra-fast Live TV LoadControl (~150ms instant start)
+            return DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    1_200,  // minBufferMs
+                    18_000, // maxBufferMs
+                    150,    // bufferForPlaybackMs (instant start)
+                    450     // bufferForPlaybackAfterRebufferMs
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+        }
 
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
 
-        // Pro low-latency Live TV LoadControl (~250ms fast start)
-        val fastLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                1_500,  // minBufferMs
-                15_000, // maxBufferMs
-                250,    // bufferForPlaybackMs (instant start)
-                600     // bufferForPlaybackAfterRebufferMs
-            )
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-
         val dataSourceFactory = OkHttpDataSource.Factory(api.httpClient)
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            .setDefaultRequestProperties(
+                mapOf(
+                    "Accept" to "*/*",
+                    "Connection" to "keep-alive"
+                )
+            )
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        fun buildExoSlot(slotIndex: Int): ExoPlayer {
+        trackSelectorA = createDedicatedTrackSelector()
+        trackSelectorB = createDedicatedTrackSelector()
+
+        fun buildExoSlot(slotIndex: Int, dedicatedSelector: DefaultTrackSelector): ExoPlayer {
+            val mediaSourceFactory = DefaultMediaSourceFactory(this)
+                .setDataSourceFactory(dataSourceFactory)
+                .setLiveMaxOffsetMs(6_000L)
+
             return ExoPlayer.Builder(this, renderersFactory)
-                .setTrackSelector(trackSelector)
-                .setLoadControl(fastLoadControl)
+                .setTrackSelector(dedicatedSelector)
+                .setLoadControl(createFastLoadControl())
                 .setBandwidthMeter(bandwidthMeter)
-                .setMediaSourceFactory(HlsMediaSource.Factory(dataSourceFactory).setAllowChunklessPreparation(true))
+                .setMediaSourceFactory(mediaSourceFactory)
                 .build().also { exo ->
                     exo.setAudioAttributes(audioAttributes, true)
+                    exo.setWakeMode(C.WAKE_MODE_NETWORK)
                     exo.playWhenReady = true
                     exo.addListener(object : Player.Listener {
                         private fun isActiveSlot(): Boolean = activeSlot == slotIndex
@@ -377,19 +407,16 @@ class MainActivity : AppCompatActivity() {
                             if (isActiveSlot()) {
                                 when (playbackState) {
                                     Player.STATE_BUFFERING -> {
-                                        if (pendingChannel == null) showPlayerLoader()
+                                        if (pendingChannel == null && !hasLiveVideoFrame) {
+                                            showPlayerLoader()
+                                        }
                                     }
                                     Player.STATE_READY -> {
                                         hasLiveVideoFrame = true
                                         if (exo.playWhenReady) {
                                             hidePlayerLoader()
                                         }
-                                        currentChannel?.let { ch ->
-                                            val key = ch.uniqueKey()
-                                            channelStatusMap[key] = ChannelStatus.ONLINE
-                                            channelAdapter.updateSingleStatus(key, ChannelStatus.ONLINE)
-                                            fsChannelAdapter.updateStatus(key, ChannelStatus.ONLINE)
-                                        }
+                                        currentChannel?.let { markChannelOnlineVerified(it) }
                                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                                         updateStyledSpeedViews()
                                         binding.btnPlayPause.setImageResource(
@@ -414,6 +441,7 @@ class MainActivity : AppCompatActivity() {
                             if (isActiveSlot()) {
                                 hasLiveVideoFrame = true
                                 hidePlayerLoader()
+                                currentChannel?.let { markChannelOnlineVerified(it) }
                             } else if (pendingChannel != null) {
                                 promoteStandbyToLive()
                             }
@@ -427,6 +455,7 @@ class MainActivity : AppCompatActivity() {
                             if (isPlaying) {
                                 hasLiveVideoFrame = true
                                 hidePlayerLoader()
+                                currentChannel?.let { markChannelOnlineVerified(it) }
                                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                             } else {
                                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -442,43 +471,54 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
+                            // Auto-recover live stream if buffer slipped behind live HLS window
+                            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                                exo.seekToDefaultPosition()
+                                exo.prepare()
+                                exo.playWhenReady = true
+                                return
+                            }
+
                             if (isActiveSlot()) {
-                                hasLiveVideoFrame = false
-                                val currentUrl = currentChannel?.getBestStreamUrl(selectedQualityLabel)
-                                val fallback = currentChannel?.buildQualityLinks()?.values?.firstOrNull { it != currentUrl }
-                                if (fallback != null) {
-                                    playStreamUrlDirect(fallback)
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Switching to backup fast link…",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                } else {
-                                    hidePlayerLoader()
-                                    currentChannel?.let { ch ->
-                                        val key = ch.uniqueKey()
-                                        channelStatusMap[key] = ChannelStatus.OFFLINE
-                                        channelAdapter.updateSingleStatus(key, ChannelStatus.OFFLINE)
-                                        fsChannelAdapter.updateStatus(key, ChannelStatus.OFFLINE)
+                                val nextIdx = activeFailoverIndex + 1
+                                if (nextIdx < activeFailoverQueue.size) {
+                                    activeFailoverIndex = nextIdx
+                                    val (nextUrl, nextTier) = activeFailoverQueue[nextIdx]
+                                    if (isPlayerAutoAbr) {
+                                        binding.btnQuality.text = "Auto · $nextTier"
                                     }
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        if (isOnline()) "Stream unavailable. Try switching network or quality."
-                                        else "No internet connection.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    playStreamUrlDirect(nextUrl)
+                                    return
                                 }
+
+                                hasLiveVideoFrame = false
+                                hidePlayerLoader()
+                                currentChannel?.let { ch ->
+                                    val key = ch.uniqueKey()
+                                    verifiedOnlineAtMap.remove(key)
+                                    channelStatusMap[key] = ChannelStatus.OFFLINE
+                                    channelAdapter.updateSingleStatus(key, ChannelStatus.OFFLINE)
+                                    fsChannelAdapter.updateStatus(key, ChannelStatus.OFFLINE)
+                                }
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (isOnline()) "Stream unavailable. Try switching network or quality."
+                                    else "No internet connection.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             } else {
-                                // Standby channel failed while current channel is still playing live!
                                 val failedCh = pendingChannel ?: return
-                                val triedUrl = pendingUrl
-                                val fallback = failedCh.buildQualityLinks().values.firstOrNull { it != triedUrl }
-                                if (fallback != null) {
-                                    pendingUrl = fallback
-                                    prepareMediaOn(exo, fallback)
+                                val nextIdx = pendingFailoverIndex + 1
+                                if (nextIdx < pendingFailoverQueue.size) {
+                                    pendingFailoverIndex = nextIdx
+                                    val (nextUrl, nextTier) = pendingFailoverQueue[nextIdx]
+                                    pendingUrl = nextUrl
+                                    pendingTierLabel = nextTier
+                                    prepareMediaOn(exo, nextUrl)
                                 } else {
                                     cancelPendingSwitch()
                                     val key = failedCh.uniqueKey()
+                                    verifiedOnlineAtMap.remove(key)
                                     channelStatusMap[key] = ChannelStatus.OFFLINE
                                     channelAdapter.updateSingleStatus(key, ChannelStatus.OFFLINE)
                                     fsChannelAdapter.updateStatus(key, ChannelStatus.OFFLINE)
@@ -494,8 +534,8 @@ class MainActivity : AppCompatActivity() {
                 }
         }
 
-        playerA = buildExoSlot(0)
-        playerB = buildExoSlot(1)
+        playerA = buildExoSlot(0, trackSelectorA!!)
+        playerB = buildExoSlot(1, trackSelectorB!!)
         activeSlot = 0
         binding.playerView.player = playerA
         binding.playerViewStandby.player = playerB
@@ -503,8 +543,16 @@ class MainActivity : AppCompatActivity() {
         binding.playerViewStandby.alpha = 0f
     }
 
-    private fun applyNetworkAwareAutoTrackConstraints() {
-        if (!::trackSelector.isInitialized || !isPlayerAutoAbr) return
+    private fun markChannelOnlineVerified(ch: RawChannel) {
+        val key = ch.uniqueKey()
+        verifiedOnlineAtMap[key] = System.currentTimeMillis()
+        channelStatusMap[key] = ChannelStatus.ONLINE
+        channelAdapter.updateSingleStatus(key, ChannelStatus.ONLINE)
+        fsChannelAdapter.updateStatus(key, ChannelStatus.ONLINE)
+    }
+
+    private fun applyNetworkAwareAutoTrackConstraints(selector: DefaultTrackSelector? = activeTrackSelector) {
+        if (selector == null || !isPlayerAutoAbr) return
         val estBps = maxOf(latestBytesPerSec * 8L, bandwidthMeter.bitrateEstimate)
         val kbPerSec = estBps / 8192.0
         val maxBitrate = when {
@@ -512,8 +560,8 @@ class MainActivity : AppCompatActivity() {
             kbPerSec >= 90.0 -> 1_600_000                      // Smooth Normal HD/SD
             else -> 700_000                                    // Smooth Low on weak network
         }
-        trackSelector.setParameters(
-            trackSelector.buildUponParameters()
+        selector.setParameters(
+            selector.buildUponParameters()
                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                 .setMaxVideoBitrate(maxBitrate)
         )
@@ -567,7 +615,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPlayerLoader() {
-        binding.tvLoadingChannelTitle.text = currentChannel?.name ?: "MarkoKING TV"
+        binding.tvLoadingChannelTitle.text = currentChannel?.name ?: "MarkoKING Live Tv"
         binding.mxControlsOverlay.visibility = View.GONE
         if (binding.playerLoaderOverlay.visibility != View.VISIBLE) {
             loaderPercent = if (isOnline()) 12 else 0
@@ -801,7 +849,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun zapChannel(delta: Int) {
         if (visibleChannels.isEmpty()) return
-        val currentIdx = visibleChannels.indexOfFirst { it.id == currentChannel?.id }
+        val currentIdx = visibleChannels.indexOfFirst { it.uniqueKey() == currentChannel?.uniqueKey() }
         val nextIdx = if (currentIdx == -1) 0 else (currentIdx + delta + visibleChannels.size) % visibleChannels.size
         playChannel(visibleChannels[nextIdx])
     }
@@ -924,13 +972,13 @@ class MainActivity : AppCompatActivity() {
     private fun shareApp() {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Marko King Live TV")
+            putExtra(Intent.EXTRA_SUBJECT, "MarkoKING Live Tv")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "Watch Free Live Sports & TV Channels on Marko King! https://markoking.free.nf/"
+                "Watch Free Live Sports & TV Channels on MarkoKING Live Tv! https://markoking.free.nf/"
             )
         }
-        startActivity(Intent.createChooser(sendIntent, "Share Marko King"))
+        startActivity(Intent.createChooser(sendIntent, "Share MarkoKING Live Tv"))
     }
 
     private fun openWhatsappChannel() {
@@ -1149,10 +1197,10 @@ class MainActivity : AppCompatActivity() {
         store.saveLastNotifiedAppUpdate(remoteAppVer)
 
         val builder = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MarkoKing_Dialog)
-            .setTitle("New Marko King Update (v$remoteAppVer)")
+            .setTitle("New MarkoKING Live Tv Update (v$remoteAppVer)")
             .setMessage(
                 info.message?.takeIf { it.isNotBlank() }
-                    ?: "A new version of Marko King Live TV is ready from markoking.free.nf."
+                    ?: "A new version of MarkoKING Live Tv is ready from markoking.free.nf."
             )
             .setCancelable(info.forceUpdate != true)
 
@@ -1177,20 +1225,45 @@ class MainActivity : AppCompatActivity() {
         channelCheckJob?.cancel()
         val activeNetwork = store.getNetwork()
         val prioritized = channels.sortedBy { if (it.network == activeNetwork) 0 else 1 }
-        prioritized.forEach { ch -> channelStatusMap[ch.uniqueKey()] = ChannelStatus.CHECKING }
-        channelAdapter.setChannelStatuses(channelStatusMap)
+
+        // Preserve already verified ONLINE badges so UI never flickers back to Checking
+        var addedChecking = false
+        prioritized.forEach { ch ->
+            val key = ch.uniqueKey()
+            if (!channelStatusMap.containsKey(key)) {
+                channelStatusMap[key] = ChannelStatus.CHECKING
+                addedChecking = true
+            }
+        }
+        if (addedChecking) {
+            channelAdapter.setChannelStatuses(channelStatusMap)
+        }
 
         channelCheckJob = lifecycleScope.launch {
-            val semaphore = Semaphore(8)
+            val semaphore = Semaphore(4)
             prioritized.forEach { ch ->
                 launch {
+                    val key = ch.uniqueKey()
                     val status = semaphore.withPermit {
                         api.probeChannelStatus(ch)
                     }
-                    val key = ch.uniqueKey()
-                    channelStatusMap[key] = status
-                    channelAdapter.updateSingleStatus(key, status)
-                    fsChannelAdapter.updateStatus(key, status)
+                    // If verified online via actual playback recently (<5m) or currently active, keep Online
+                    val recentlyPlayedOk =
+                        (System.currentTimeMillis() - (verifiedOnlineAtMap[key] ?: 0L)) < 300_000L
+                    val isCurrentlyLive =
+                        currentChannel?.uniqueKey() == key && (hasLiveVideoFrame || player?.isPlaying == true)
+
+                    val finalStatus = if (status == ChannelStatus.OFFLINE && (recentlyPlayedOk || isCurrentlyLive)) {
+                        ChannelStatus.ONLINE
+                    } else {
+                        if (status == ChannelStatus.ONLINE) {
+                            verifiedOnlineAtMap[key] = System.currentTimeMillis()
+                        }
+                        status
+                    }
+                    channelStatusMap[key] = finalStatus
+                    channelAdapter.updateSingleStatus(key, finalStatus)
+                    fsChannelAdapter.updateStatus(key, finalStatus)
                 }
             }
         }
@@ -1260,7 +1333,7 @@ class MainActivity : AppCompatActivity() {
         visibleChannels = filtered
         channelAdapter.favoriteIds = favs
         channelAdapter.submitList(filtered)
-        fsChannelAdapter.submit(filtered, currentChannel?.id)
+        fsChannelAdapter.submit(filtered, currentChannel?.uniqueKey())
 
         binding.tvEmptyState.visibility = if (filtered.isEmpty() && allChannels.isNotEmpty()) View.VISIBLE else View.GONE
 
@@ -1271,9 +1344,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun playChannel(channel: RawChannel, forceRefreshStream: Boolean = false) {
         val speedSnapshot = maxOf(latestBytesPerSec, bandwidthMeter.bitrateEstimate / 8L)
-        val (autoUrl, tierLabel) = channel.getAutoUrlForSpeed(speedSnapshot)
-        if (autoUrl.isNullOrBlank()) {
+        val orderedLinks = channel.getOrderedPlayUrls(speedSnapshot)
+        if (orderedLinks.isEmpty()) {
             Toast.makeText(this, "No playable link for ${channel.name}", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val (autoUrl, tierLabel) = orderedLinks.first()
+
+        if (!forceRefreshStream && pendingChannel?.uniqueKey() == channel.uniqueKey()) {
             return
         }
 
@@ -1286,15 +1364,18 @@ class MainActivity : AppCompatActivity() {
         if (canSeamlessSwitch && standbyPlayer != null) {
             // Keep Channel A playing LIVE while Channel B pre-buffers silently in background!
             pendingChannel = channel
+            pendingFailoverQueue = orderedLinks
+            pendingFailoverIndex = 0
             pendingUrl = autoUrl
             pendingTierLabel = tierLabel
-            pendingSwitchPercent = 12
+            pendingSwitchPercent = 14
             binding.pendingSwitchPill.visibility = View.VISIBLE
             binding.tvPendingSwitchText.text =
                 "Preparing ${channel.name}… $pendingSwitchPercent% · ↓ $currentSpeedFormatted"
             mainHandler.removeCallbacks(pendingTickRunnable)
             mainHandler.postDelayed(pendingTickRunnable, 120L)
 
+            applyNetworkAwareAutoTrackConstraints(standbyTrackSelector)
             standbyPlayer?.apply {
                 volume = 0f
                 prepareMediaOn(this, autoUrl)
@@ -1305,14 +1386,16 @@ class MainActivity : AppCompatActivity() {
         // Initial playback or recovery from offline/stopped state: play directly with full animated loader
         cancelPendingSwitch()
         currentChannel = channel
+        activeFailoverQueue = orderedLinks
+        activeFailoverIndex = 0
         hasLiveVideoFrame = false
         isPlayerAutoAbr = true
         selectedQualityLabel = "Auto"
-        channelAdapter.activeChannelId = channel.id
-        fsChannelAdapter.activeChannelId = channel.id
+        channelAdapter.activeChannelKey = channel.uniqueKey()
+        fsChannelAdapter.activeChannelKey = channel.uniqueKey()
         store.recordRecentChannel(channel.id)
 
-        applyNetworkAwareAutoTrackConstraints()
+        applyNetworkAwareAutoTrackConstraints(activeTrackSelector)
 
         binding.tvNowPlayingTitle.text = channel.name
         binding.tvPlayerChannelTitle.text = channel.name
@@ -1352,8 +1435,12 @@ class MainActivity : AppCompatActivity() {
         val newView = if (newSlot == 0) binding.playerView else binding.playerViewStandby
         val oldView = if (activeSlot == 0) binding.playerView else binding.playerViewStandby
 
+        activeFailoverQueue = pendingFailoverQueue
+        activeFailoverIndex = pendingFailoverIndex
         pendingChannel = null
         pendingUrl = null
+        pendingFailoverQueue = emptyList()
+        pendingFailoverIndex = 0
         mainHandler.removeCallbacks(pendingTickRunnable)
         binding.pendingSwitchPill.visibility = View.GONE
 
@@ -1376,20 +1463,17 @@ class MainActivity : AppCompatActivity() {
         currentChannel = nextCh
         isPlayerAutoAbr = true
         selectedQualityLabel = "Auto"
-        channelAdapter.activeChannelId = nextCh.id
-        fsChannelAdapter.activeChannelId = nextCh.id
+        channelAdapter.activeChannelKey = nextCh.uniqueKey()
+        fsChannelAdapter.activeChannelKey = nextCh.uniqueKey()
         store.recordRecentChannel(nextCh.id)
 
-        applyNetworkAwareAutoTrackConstraints()
+        applyNetworkAwareAutoTrackConstraints(activeTrackSelector)
 
         binding.tvNowPlayingTitle.text = nextCh.name
         binding.tvPlayerChannelTitle.text = nextCh.name
         binding.btnQuality.text = "Auto · $pendingTierLabel"
 
-        val key = nextCh.uniqueKey()
-        channelStatusMap[key] = ChannelStatus.ONLINE
-        channelAdapter.updateSingleStatus(key, ChannelStatus.ONLINE)
-        fsChannelAdapter.updateStatus(key, ChannelStatus.ONLINE)
+        markChannelOnlineVerified(nextCh)
 
         hidePlayerLoader()
         binding.btnPlayPause.setImageResource(R.drawable.ic_pause_24)
@@ -1400,6 +1484,8 @@ class MainActivity : AppCompatActivity() {
     private fun cancelPendingSwitch() {
         pendingChannel = null
         pendingUrl = null
+        pendingFailoverQueue = emptyList()
+        pendingFailoverIndex = 0
         mainHandler.removeCallbacks(pendingTickRunnable)
         binding.pendingSwitchPill.visibility = View.GONE
         standbyPlayer?.apply {
@@ -1411,6 +1497,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showPlayerQualityDialog() {
         val exo = player ?: return
+        val selector = activeTrackSelector ?: return
         val channel = currentChannel ?: return
 
         data class QualityChoice(
@@ -1423,12 +1510,14 @@ class MainActivity : AppCompatActivity() {
             QualityChoice("Auto (Smart Network HD/SD)") {
                 isPlayerAutoAbr = true
                 selectedQualityLabel = "Auto"
-                applyNetworkAwareAutoTrackConstraints()
+                applyNetworkAwareAutoTrackConstraints(selector)
                 val speedSnapshot = maxOf(latestBytesPerSec, bandwidthMeter.bitrateEstimate / 8L)
-                val (autoUrl, tierLabel) = channel.getAutoUrlForSpeed(speedSnapshot)
-                binding.btnQuality.text = "Auto · $tierLabel"
-                if (!autoUrl.isNullOrBlank()) {
-                    playStreamUrl(autoUrl)
+                val ordered = channel.getOrderedPlayUrls(speedSnapshot)
+                if (ordered.isNotEmpty()) {
+                    activeFailoverQueue = ordered
+                    activeFailoverIndex = 0
+                    binding.btnQuality.text = "Auto · ${ordered.first().second}"
+                    playStreamUrl(ordered.first().first)
                 }
             }
         )
@@ -1447,8 +1536,8 @@ class MainActivity : AppCompatActivity() {
                         QualityChoice(label) {
                             isPlayerAutoAbr = false
                             selectedQualityLabel = "${height}p"
-                            trackSelector.setParameters(
-                                trackSelector.buildUponParameters()
+                            selector.setParameters(
+                                selector.buildUponParameters()
                                     .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i))
                             )
                             binding.btnQuality.text = "${height}p"
@@ -1465,9 +1554,11 @@ class MainActivity : AppCompatActivity() {
                     QualityChoice("Source: $key") {
                         isPlayerAutoAbr = false
                         selectedQualityLabel = key
-                        trackSelector.setParameters(
-                            trackSelector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        selector.setParameters(
+                            selector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                         )
+                        activeFailoverQueue = listOf(url to key) + channel.getOrderedPlayUrls(latestBytesPerSec).filter { it.first != url }
+                        activeFailoverIndex = 0
                         binding.btnQuality.text = key
                         playStreamUrl(url)
                     }

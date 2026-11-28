@@ -33,12 +33,13 @@ class MarkoApiClient(private val store: LocalStore) {
     )
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
         .retryOnConnectionFailure(true)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     private fun hexToBytes(hex: String): ByteArray {
@@ -212,10 +213,11 @@ class MarkoApiClient(private val store: LocalStore) {
         }
 
     private val probeClient: OkHttpClient = httpClient.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     suspend fun probeChannelStatus(channel: RawChannel): com.markoking.livetv.model.ChannelStatus =
@@ -234,14 +236,16 @@ class MarkoApiClient(private val store: LocalStore) {
                         if (res.code in 200..299) {
                             val source = res.body?.source()
                             if (source != null) {
-                                source.request(512)
+                                source.request(1024)
                                 val preview = source.buffer.clone().readUtf8(
-                                    minOf(source.buffer.size, 512L)
+                                    minOf(source.buffer.size, 1024L)
                                 )
                                 val contentType = res.header("Content-Type").orEmpty()
                                 if (preview.contains("#EXTM3U") ||
                                     contentType.contains("mpegurl", ignoreCase = true) ||
-                                    contentType.contains("video", ignoreCase = true)
+                                    contentType.contains("video", ignoreCase = true) ||
+                                    contentType.contains("octet-stream", ignoreCase = true) ||
+                                    contentType.contains("mp2t", ignoreCase = true)
                                 ) {
                                     return@withContext com.markoking.livetv.model.ChannelStatus.ONLINE
                                 }

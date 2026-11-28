@@ -33,7 +33,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="MarkoKING TV"
+            android:text="MarkoKING Live Tv"
             android:textColor="@color/marko_white"
             android:textSize="22sp"
             android:textStyle="bold" />

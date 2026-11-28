@@ -17,16 +17,17 @@ class FullscreenChannelAdapter(
 
     private val items = mutableListOf<RawChannel>()
     private val statusMap = mutableMapOf<String, ChannelStatus>()
-    var activeChannelId: String? = null
+    var activeChannelKey: String? = null
 
-    fun submit(list: List<RawChannel>, currentId: String?) {
+    fun submit(list: List<RawChannel>, currentKey: String?) {
         items.clear()
         items.addAll(list)
-        activeChannelId = currentId
+        activeChannelKey = currentKey
         notifyDataSetChanged()
     }
 
     fun updateStatus(key: String, status: ChannelStatus) {
+        if (statusMap[key] == status) return
         statusMap[key] = status
         val idx = items.indexOfFirst { it.uniqueKey() == key }
         if (idx >= 0) notifyItemChanged(idx)
@@ -52,7 +53,7 @@ class FullscreenChannelAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(channel: RawChannel) {
             val ctx = binding.root.context
-            val isActive = channel.id == activeChannelId
+            val isActive = channel.uniqueKey() == activeChannelKey
             val status = statusMap[channel.uniqueKey()] ?: ChannelStatus.CHECKING
             val dotColor = ContextCompat.getColor(
                 ctx,

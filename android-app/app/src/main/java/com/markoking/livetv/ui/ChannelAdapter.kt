@@ -19,10 +19,18 @@ class ChannelAdapter(
     private val onFavoriteToggle: (RawChannel) -> Unit
 ) : ListAdapter<RawChannel, ChannelAdapter.ChannelViewHolder>(DiffCallback) {
 
-    var activeChannelId: String? = null
+    var activeChannelKey: String? = null
         set(value) {
+            val prev = field
             field = value
-            notifyDataSetChanged()
+            if (prev != null) {
+                val prevIdx = currentList.indexOfFirst { it.uniqueKey() == prev }
+                if (prevIdx >= 0) notifyItemChanged(prevIdx)
+            }
+            if (value != null) {
+                val nextIdx = currentList.indexOfFirst { it.uniqueKey() == value }
+                if (nextIdx >= 0) notifyItemChanged(nextIdx)
+            }
         }
 
     var favoriteIds: Set<String> = emptySet()
@@ -40,6 +48,7 @@ class ChannelAdapter(
     }
 
     fun updateSingleStatus(key: String, status: ChannelStatus) {
+        if (statusMap[key] == status) return
         statusMap[key] = status
         val idx = currentList.indexOfFirst { it.uniqueKey() == key }
         if (idx >= 0) {
@@ -66,7 +75,7 @@ class ChannelAdapter(
 
         fun bind(channel: RawChannel) {
             val ctx = binding.root.context
-            val isActive = channel.id == activeChannelId
+            val isActive = channel.uniqueKey() == activeChannelKey
             val isFav = channel.id in favoriteIds
             val status = statusMap[channel.uniqueKey()] ?: ChannelStatus.CHECKING
 

@@ -1,4 +1,4 @@
-name: Build Marko King Android APK
+name: Build MarkoKING Live Tv APK
 
 on:
   push:
@@ -46,7 +46,7 @@ jobs:
               -alias markoking \
               -storepass markoking2026 \
               -keypass markoking2026 \
-              -dname "CN=Marko King, OU=LiveTV, O=MarkoKing, L=Quetta, S=Balochistan, C=PK"
+              -dname "CN=MarkoKING Live Tv, OU=LiveTV, O=MarkoKing, L=Quetta, S=Balochistan, C=PK"
             cat << 'EOF' > keystore.properties
           storeFile=marko-king-release.jks
           storePassword=markoking2026
@@ -61,9 +61,9 @@ jobs:
       - name: Prepare Release Files
         run: |
           mkdir -p release-dist
-          cp app/build/outputs/apk/release/*.apk release-dist/MarkoKing-LiveTV-v2.0.0.apk
-          cp app/build/outputs/apk/debug/*.apk release-dist/MarkoKing-LiveTV-v2.0.0-debug.apk
-          cp app/build/outputs/bundle/release/*.aab release-dist/MarkoKing-LiveTV-v2.0.0.aab
+          cp app/build/outputs/apk/release/*.apk release-dist/MarkoKING-LiveTV-v2.0.1.apk
+          cp app/build/outputs/apk/debug/*.apk release-dist/MarkoKING-LiveTV-v2.0.1-debug.apk
+          cp app/build/outputs/bundle/release/*.aab release-dist/MarkoKING-LiveTV-v2.0.1.aab
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
@@ -74,13 +74,14 @@ jobs:
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0-${{ github.run_number }}
-          name: Marko King Live TV v2.0.0 (Build #${{ github.run_number }})
+          tag_name: v2.0.1-${{ github.run_number }}
+          name: MarkoKING Live Tv v2.0.1 (Build #${{ github.run_number }})
           body: |
-            Direct installable Android APK for **Marko King Live TV**.
-            - Download `MarkoKing-LiveTV-v2.0.0.apk` and install directly on Android.
-            - Includes Dual-Player seamless channel switching, Media3 ExoPlayer 1.5.1, MarkoKING Live TV animated bubbles loader, and automatic API updates from `markoking.free.nf`.
+            Direct installable Android APK for **MarkoKING Live Tv**.
+            - Download `MarkoKING-LiveTV-v2.0.1.apk` and install directly on Android.
+            - Fixed Online channels falsely turning Offline when tapped (dedicated Media3 TrackSelector per player slot, live window auto-recovery, and automatic multi-link stream failover).
+            - Upgraded Fast-Play 150ms instant start, Dual-Player seamless channel switching, and automatic API updates from `markoking.free.nf`.
           files: |
-            android-app/release-dist/MarkoKing-LiveTV-v2.0.0.apk
-            android-app/release-dist/MarkoKing-LiveTV-v2.0.0-debug.apk
-            android-app/release-dist/MarkoKing-LiveTV-v2.0.0.aab
+            android-app/release-dist/MarkoKING-LiveTV-v2.0.1.apk
+            android-app/release-dist/MarkoKING-LiveTV-v2.0.1-debug.apk
+            android-app/release-dist/MarkoKING-LiveTV-v2.0.1.aab

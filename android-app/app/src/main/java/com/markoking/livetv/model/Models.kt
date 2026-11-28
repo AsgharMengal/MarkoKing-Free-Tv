@@ -70,6 +70,32 @@ data class RawChannel(
         }
     }
 
+    /**
+     * Returns deduplicated (url, tierLabel) failover queue prioritized for current net speed,
+     * followed by Fast backup and remaining qualities.
+     */
+    fun getOrderedPlayUrls(bytesPerSec: Long): List<Pair<String, String>> {
+        val links = buildQualityLinks()
+        if (links.isEmpty()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<Pair<String, String>>()
+
+        fun addIfNew(url: String?, label: String) {
+            val clean = url?.trim().orEmpty()
+            if (clean.isNotEmpty() && seen.add(clean)) {
+                result.add(clean to label)
+            }
+        }
+
+        val (primaryUrl, primaryTier) = getAutoUrlForSpeed(bytesPerSec)
+        addIfNew(primaryUrl, primaryTier)
+        addIfNew(links["Fast"], "Fast")
+        addIfNew(links["Normal"], "Normal")
+        addIfNew(links["High (HD)"], "Full HD")
+        addIfNew(links["Low"], "Low")
+        return result
+    }
+
     fun uniqueKey(): String = "${network}_${id}"
 
     fun contentSignature(): String =
