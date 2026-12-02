@@ -1,0 +1,84 @@
+name: Build MarkoKING Live Tv APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept Android SDK Licenses & Install SDK 35
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMGR=$(find "$SDK_DIR/cmdline-tools" -name "sdkmanager" | sort -V | tail -n 1)
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Prepare Release Signing Keystore
+        run: |
+          if [ ! -f keystore.properties ]; then
+            keytool -genkeypair -v \
+              -keystore marko-king-release.jks \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias markoking \
+              -storepass markoking2026 \
+              -keypass markoking2026 \
+              -dname "CN=MarkoKING Live Tv, OU=LiveTV, O=MarkoKing, L=Quetta, S=Balochistan, C=PK"
+            cat << 'EOF' > keystore.properties
+          storeFile=marko-king-release.jks
+          storePassword=markoking2026
+          keyAlias=markoking
+          keyPassword=markoking2026
+          EOF
+          fi
+
+      - name: Build Direct Installable APKs & Play Store AAB
+        run: gradle assembleDebug assembleRelease bundleRelease --no-daemon
+
+      - name: Prepare Release Files
+        run: |
+          mkdir -p release-dist
+          cp app/build/outputs/apk/release/*.apk release-dist/MarkoKING-LiveTV-v2.0.1.apk
+          cp app/build/outputs/apk/debug/*.apk release-dist/MarkoKING-LiveTV-v2.0.1-debug.apk
+          cp app/build/outputs/bundle/release/*.aab release-dist/MarkoKING-LiveTV-v2.0.1.aab
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: marko-king-direct-install-apk
+          path: release-dist/*
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.1-${{ github.run_number }}
+          name: MarkoKING Live Tv v2.0.1 (Build #${{ github.run_number }})
+          body: |
+            Direct installable Android APK for **MarkoKING Live Tv**.
+            - Download `MarkoKING-LiveTV-v2.0.1.apk` and install directly on Android.
+            - Fixed Online channels falsely turning Offline when tapped (dedicated Media3 TrackSelector per player slot, live window auto-recovery, and automatic multi-link stream failover).
+            - Upgraded Fast-Play 150ms instant start, Dual-Player seamless channel switching, and automatic API updates from `markoking.free.nf`.
+          files: |
+            release-dist/MarkoKING-LiveTV-v2.0.1.apk
+            release-dist/MarkoKING-LiveTV-v2.0.1-debug.apk
+            release-dist/MarkoKING-LiveTV-v2.0.1.aab
