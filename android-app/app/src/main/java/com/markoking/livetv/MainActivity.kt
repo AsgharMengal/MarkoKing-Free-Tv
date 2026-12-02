@@ -2549,10 +2549,9 @@ class MainActivity : AppCompatActivity() {
             // 5. Continuous shimmer sweep & subtle breathing pulse on primary Start CTA
             btnStart.post {
                 val width = btnStart.width.toFloat().coerceAtLeast(320f)
-                animators += ObjectAnimator.ofFloat(vShimmer, View.TRANSLATION_X, -110f, width + 110f).apply {
-                    duration = 1800L
+                animators += ObjectAnimator.ofFloat(vShimmer, View.TRANSLATION_X, -120f, width + 180f).apply {
+                    duration = 2200L
                     repeatCount = ValueAnimator.INFINITE
-                    repeatDelay = 550L
                     interpolator = DecelerateInterpolator()
                     start()
                 }
