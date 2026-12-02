@@ -2,123 +2,395 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="wrap_content"
+    android:background="@android:color/transparent"
+    android:overScrollMode="never">
 
-    <LinearLayout
+    <FrameLayout
+        android:id="@+id/welcomeCardRoot"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_horizontal"
-        android:orientation="vertical"
-        android:padding="22dp">
+        android:background="@drawable/bg_welcome_card"
+        android:padding="20dp">
 
-        <com.google.android.material.imageview.ShapeableImageView
-            android:layout_width="76dp"
-            android:layout_height="76dp"
-            android:contentDescription="@string/app_name"
-            android:scaleType="centerCrop"
-            android:src="@drawable/splash_logo"
-            app:shapeAppearanceOverlay="@style/ShapeAppearance.MarkoKing.Logo" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:letterSpacing="0.12"
-            android:text="WELCOME"
-            android:textColor="@color/marko_cyan"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="MarkoKING Live Tv"
-            android:textColor="@color/marko_white"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvWelcomeUserInfo"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_search_input"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="6dp"
-            android:text="Welcome! Live Sports &amp; TV Channels"
-            android:textColor="@color/marko_cyan"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+        <ImageButton
+            android:id="@+id/btnWelcomeClose"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="top|end"
+            android:background="@drawable/bg_header_circle_btn"
+            android:contentDescription="Close Welcome"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_close_24"
+            app:tint="@color/marko_white" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_search_input"
+            android:gravity="center_horizontal"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:paddingTop="4dp">
+
+            <!-- Holographic Animated Video/Motion Crest -->
+            <FrameLayout
+                android:id="@+id/welcomeHeroWrap"
+                android:layout_width="112dp"
+                android:layout_height="112dp">
+
+                <ImageView
+                    android:id="@+id/ivWelcomeRingOuter"
+                    android:layout_width="112dp"
+                    android:layout_height="112dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/bg_holo_ring_outer" />
+
+                <ImageView
+                    android:id="@+id/ivWelcomeRingInner"
+                    android:layout_width="92dp"
+                    android:layout_height="92dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/bg_holo_ring_inner" />
+
+                <com.google.android.material.imageview.ShapeableImageView
+                    android:id="@+id/ivWelcomeLogo"
+                    android:layout_width="68dp"
+                    android:layout_height="68dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_brand_avatar_frame"
+                    android:contentDescription="@string/app_name"
+                    android:padding="2dp"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/splash_logo"
+                    app:shapeAppearanceOverlay="@style/ShapeAppearance.MarkoKing.Logo" />
+            </FrameLayout>
 
             <TextView
+                android:id="@+id/tvWelcomeEyebrow"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Pro Player Controls:"
+                android:layout_marginTop="8dp"
+                android:letterSpacing="0.18"
+                android:text="WELCOME"
                 android:textColor="@color/marko_white"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:layout_width="match_parent"
+                android:id="@+id/tvWelcomeBrand"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:lineSpacingExtra="4dp"
-                android:text="• Left Swipe: Screen Brightness\n• Right Swipe: Audio Volume\n• Long Press: 2.0x Fast Speed Boost\n• Auto-Rotate: Automatic Landscape Fullscreen\n• Auto Quality: Built-in Adaptive HD Streaming"
-                android:textColor="@color/marko_muted"
-                android:textSize="12sp" />
-        </LinearLayout>
+                android:layout_marginTop="2dp"
+                android:text="MarkoKING TV"
+                android:textColor="@color/marko_cyan"
+                android:textSize="24sp"
+                android:textStyle="bold" />
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnWelcomeWhatsapp"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:text="WhatsApp"
-                android:textAllCaps="false"
+            <TextView
+                android:id="@+id/tvWelcomeUserInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_smart_network_btn"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="6dp"
+                android:text="Welcome! Live Sports &amp; TV Channels"
                 android:textColor="@color/marko_cyan"
                 android:textSize="12sp"
-                app:cornerRadius="10dp"
-                app:strokeColor="@color/marko_cyan" />
+                android:textStyle="bold" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnWelcomeShare"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:text="Share App"
-                android:textAllCaps="false"
-                android:textColor="@color/marko_white"
-                android:textSize="12sp"
-                app:cornerRadius="10dp"
-                app:strokeColor="@color/marko_border" />
+            <!-- Animated Live Equalizer / Video Motion Preview Strip -->
+            <LinearLayout
+                android:id="@+id/welcomeMotionStrip"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_btn_glass_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp">
+
+                <View
+                    android:id="@+id/vWelcomeLiveDot"
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:background="@drawable/bg_badge_circle_red" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="LIVE HD"
+                    android:textColor="@color/marko_red"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="18dp"
+                    android:layout_marginStart="10dp"
+                    android:gravity="bottom"
+                    android:orientation="horizontal">
+
+                    <View
+                        android:id="@+id/eqBar1"
+                        android:layout_width="3dp"
+                        android:layout_height="14dp"
+                        android:layout_marginEnd="2.5dp"
+                        android:background="@color/marko_cyan" />
+
+                    <View
+                        android:id="@+id/eqBar2"
+                        android:layout_width="3dp"
+                        android:layout_height="14dp"
+                        android:layout_marginEnd="2.5dp"
+                        android:background="@color/marko_purple" />
+
+                    <View
+                        android:id="@+id/eqBar3"
+                        android:layout_width="3dp"
+                        android:layout_height="14dp"
+                        android:layout_marginEnd="2.5dp"
+                        android:background="@color/marko_cyan" />
+
+                    <View
+                        android:id="@+id/eqBar4"
+                        android:layout_width="3dp"
+                        android:layout_height="14dp"
+                        android:layout_marginEnd="2.5dp"
+                        android:background="@color/marko_green" />
+
+                    <View
+                        android:id="@+id/eqBar5"
+                        android:layout_width="3dp"
+                        android:layout_height="14dp"
+                        android:background="@color/marko_cyan" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="end"
+                    android:maxLines="1"
+                    android:text="Fast Stream • Jazz &amp; Zong"
+                    android:textColor="@color/marko_muted"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Features Card -->
+            <LinearLayout
+                android:id="@+id/welcomeFeaturesCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_search_input"
+                android:orientation="vertical"
+                android:padding="13dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="App Use Karne Ka Tarika:"
+                    android:textColor="@color/marko_cyan"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:lineSpacingExtra="4dp"
+                    android:text="• Volume &amp; Light: Left swipe brightness, right swipe volume.\n• Fast Speed: Video par long-press karein 2.0x speed ke liye.\n• Favorites &amp; Sleep: Star lagayein aur menu se timer set karein.\n• Auto Quality: Speed ke mutabiq HD quality khud adjust hoti hai."
+                    android:textColor="@color/marko_muted"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <!-- Primary Animated CTA Button with Shimmer Sweep -->
+            <FrameLayout
+                android:id="@+id/btnWelcomeStart"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_btn_gradient_cyan"
+                android:clickable="true"
+                android:clipChildren="true"
+                android:clipToOutline="true"
+                android:focusable="true">
+
+                <View
+                    android:id="@+id/vWelcomeStartShimmer"
+                    android:layout_width="76dp"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_shimmer_sweep" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_marginEnd="6dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_play_24"
+                        app:tint="@color/marko_black" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Start Watching Live"
+                        android:textColor="@color/marko_black"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- 2x2 Stylish Animated Action Grid -->
+            <LinearLayout
+                android:id="@+id/welcomeBtnGridRow1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/btnWelcomeChat"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_smart_network_btn"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="8dp">
+
+                    <ImageView
+                        android:layout_width="17dp"
+                        android:layout_height="17dp"
+                        android:layout_marginEnd="6dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_chat_24"
+                        app:tint="@color/marko_cyan" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Support Chat"
+                        android:textColor="@color/marko_cyan"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/btnWelcomeWhatsapp"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="5dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_gradient_green"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="8dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="WhatsApp"
+                        android:textColor="@color/marko_white"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/welcomeBtnGridRow2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/btnWelcomeShare"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_glass_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="8dp">
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:layout_marginEnd="6dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_share_24"
+                        app:tint="@color/marko_white" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Share App"
+                        android:textColor="@color/marko_white"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/btnWelcomeAccount"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="5dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_glass_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="8dp">
+
+                    <ImageView
+                        android:layout_width="17dp"
+                        android:layout_height="17dp"
+                        android:layout_marginEnd="6dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_person_24"
+                        app:tint="@color/marko_cyan" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="My Account"
+                        android:textColor="@color/marko_white"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/cbDontShowWelcome"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:buttonTint="@color/marko_cyan"
+                android:text="Don't show welcome screen on startup"
+                android:textColor="@color/marko_muted"
+                android:textSize="11.5sp" />
         </LinearLayout>
-
-        <CheckBox
-            android:id="@+id/cbDontShowWelcome"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Don't show welcome screen on startup"
-            android:textColor="@color/marko_muted"
-            android:textSize="12sp" />
-    </LinearLayout>
+    </FrameLayout>
 </ScrollView>

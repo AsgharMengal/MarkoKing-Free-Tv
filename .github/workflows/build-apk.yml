@@ -61,13 +61,13 @@ jobs:
       - name: Prepare Release Files
         run: |
           mkdir -p release-dist
-          cp app/build/outputs/apk/release/*.apk release-dist/MarkoKING-LiveTV-v3.0.1.apk
-          cp app/build/outputs/apk/debug/*.apk release-dist/MarkoKING-LiveTV-v3.0.1-debug.apk
-          cp app/build/outputs/bundle/release/*.aab release-dist/MarkoKING-LiveTV-v3.0.1.aab
+          cp app/build/outputs/apk/release/*.apk release-dist/MarkoKING-LiveTV-v3.0.2.apk
+          cp app/build/outputs/apk/debug/*.apk release-dist/MarkoKING-LiveTV-v3.0.2-debug.apk
+          cp app/build/outputs/bundle/release/*.aab release-dist/MarkoKING-LiveTV-v3.0.2.aab
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           APKSIGNER=$(find "$SDK_DIR/build-tools" -name "apksigner" | sort -V | tail -n 1)
-          "$APKSIGNER" verify --verbose --print-certs release-dist/MarkoKING-LiveTV-v3.0.1.apk
-          "$APKSIGNER" verify --verbose --print-certs release-dist/MarkoKING-LiveTV-v3.0.1-debug.apk
+          "$APKSIGNER" verify --verbose --print-certs release-dist/MarkoKING-LiveTV-v3.0.2.apk
+          "$APKSIGNER" verify --verbose --print-certs release-dist/MarkoKING-LiveTV-v3.0.2-debug.apk
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
@@ -78,14 +78,13 @@ jobs:
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.1-${{ github.run_number }}
-          name: MarkoKING Live Tv v3.0.1 (Build #${{ github.run_number }})
+          tag_name: v3.0.2-${{ github.run_number }}
+          name: MarkoKING Live Tv v3.0.2 (Build #${{ github.run_number }})
           body: |
-            Direct installable Android APK for **MarkoKING Live Tv v3.0.1** (verified with `apksigner` v1+v2+v3).
-            - Download `MarkoKING-LiveTV-v3.0.1.apk` (~4.6 MB) and install directly on Android. (Note: if you had an older version or `MarkoKING TV` installed previously, uninstall the old app first so there is no signing conflict.)
-            - Full Website & Admin Panel parity: IP-bound single account auto-restore (no raw IP shown to users), real-time Account Warning banner & ack, full-screen Account Ban & IP Block lock with appeal support, 15s live heartbeat & Watch Time telemetry, Live Marquee Ticker, Recent channels filter, and chat unread badge.
-            - Powered by Dual Media3 ExoPlayer 1.5.1 with 150ms fast start, seamless channel switching, and offline bundled channel fallback.
+            Direct installable Android APK for **MarkoKING Live Tv v3.0.2** (verified with `apksigner` v1+v2+v3).
+            - Website-matched top header (`MarkoKING` + live pulsing status dot, translucent cyan `Jazz TV`/`Zong TV` switcher pill with swap icon, circular notification bell with red count badge, circular menu button).
+            - Holographic Preloader startup animation & animated Welcome Showcase modal with spinning rings, live equalizer video strip, shimmer CTA button, and spring-animated interactive action buttons.
           files: |
-            android-app/release-dist/MarkoKING-LiveTV-v3.0.1.apk
-            android-app/release-dist/MarkoKING-LiveTV-v3.0.1-debug.apk
-            android-app/release-dist/MarkoKING-LiveTV-v3.0.1.aab
+            android-app/release-dist/MarkoKING-LiveTV-v3.0.2.apk
+            android-app/release-dist/MarkoKING-LiveTV-v3.0.2-debug.apk
+            android-app/release-dist/MarkoKING-LiveTV-v3.0.2.aab

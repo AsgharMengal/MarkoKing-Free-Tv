@@ -1,10 +1,18 @@
 package com.markoking.livetv
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -20,9 +28,13 @@ import android.text.TextWatcher
 import android.util.Rational
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
@@ -169,6 +181,9 @@ class MainActivity : AppCompatActivity() {
     private var registerDialog: AlertDialog? = null
     private var welcomeDialog: AlertDialog? = null
     private var isLifecyclePaused = false
+    private val preloaderAnimators = mutableListOf<Animator>()
+    private var headerLiveDotAnimator: Animator? = null
+    private var isPreloaderDismissed = false
 
     private var adminPollingJob: Job? = null
     private var autoSyncJob: Job? = null
@@ -301,9 +316,10 @@ class MainActivity : AppCompatActivity() {
         totalWatchSeconds = store.getWatchSeconds()
         channelWatchHistory.putAll(store.getChannelHistory())
 
-        mainHandler.postDelayed({ keepSplashOnScreen = false }, 850L)
+        mainHandler.postDelayed({ keepSplashOnScreen = false }, 220L)
 
         setupSystemBars()
+        startHolographicPreloader()
         setupPlayer()
         setupMxControls()
         setupChannelGrid()
@@ -367,12 +383,14 @@ class MainActivity : AppCompatActivity() {
             acknowledgeWarning()
         }
 
+        attachStylishButtonAnimation(binding.btnNowReload)
         binding.btnNowReload.setOnClickListener {
             val ch = currentChannel ?: return@setOnClickListener
             Toast.makeText(this, "Reconnecting ${ch.name}…", Toast.LENGTH_SHORT).show()
             playChannel(ch, forceRefreshStream = true)
         }
 
+        attachStylishButtonAnimation(binding.btnNowFav)
         binding.btnNowFav.setOnClickListener {
             val ch = currentChannel ?: return@setOnClickListener
             toggleChannelFavorite(ch)
@@ -1014,13 +1032,140 @@ class MainActivity : AppCompatActivity() {
         binding.rvFsChannels.adapter = fsChannelAdapter
     }
 
+    private fun attachStylishButtonAnimation(view: View) {
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate()
+                        .scaleX(0.92f)
+                        .scaleY(0.92f)
+                        .alpha(0.88f)
+                        .setDuration(85L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .alpha(1f)
+                        .setDuration(200L)
+                        .setInterpolator(OvershootInterpolator(1.6f))
+                        .start()
+                }
+            }
+            false
+        }
+    }
+
+    private fun popView(view: View) {
+        view.animate().cancel()
+        view.scaleX = 0.88f
+        view.scaleY = 0.88f
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(260L)
+            .setInterpolator(OvershootInterpolator(1.7f))
+            .start()
+    }
+
+    private fun startHolographicPreloader() {
+        if (isPreloaderDismissed) return
+        binding.preloaderOverlay.visibility = View.VISIBLE
+        binding.preloaderOverlay.alpha = 1f
+
+        val outerSpin = ObjectAnimator.ofFloat(binding.ivPreloaderRingOuter, View.ROTATION, 0f, 360f).apply {
+            duration = 1400L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            start()
+        }
+        val innerSpin = ObjectAnimator.ofFloat(binding.ivPreloaderRingInner, View.ROTATION, 360f, 0f).apply {
+            duration = 1900L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            start()
+        }
+        val logoPulse = ObjectAnimator.ofPropertyValuesHolder(
+            binding.ivPreloaderLogo,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.96f, 1.05f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.96f, 1.05f)
+        ).apply {
+            duration = 900L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            start()
+        }
+        val progressAnim = ValueAnimator.ofInt(15, 100).apply {
+            duration = 1250L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val p = anim.animatedValue as Int
+                binding.pbPreloader.progress = p
+                binding.tvPreloaderStatus.text = "Initializing System: $p%"
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    hidePreloaderSmoothly()
+                }
+            })
+            start()
+        }
+        preloaderAnimators.clear()
+        preloaderAnimators.addAll(listOf(outerSpin, innerSpin, logoPulse, progressAnim))
+    }
+
+    private fun hidePreloaderSmoothly() {
+        if (isPreloaderDismissed) return
+        isPreloaderDismissed = true
+        binding.preloaderOverlay.animate()
+            .alpha(0f)
+            .scaleX(1.04f)
+            .scaleY(1.04f)
+            .setDuration(320L)
+            .withEndAction {
+                preloaderAnimators.forEach { it.cancel() }
+                preloaderAnimators.clear()
+                binding.preloaderOverlay.visibility = View.GONE
+            }
+            .start()
+    }
+
+    private fun hidePreloaderImmediately() {
+        if (isPreloaderDismissed && binding.preloaderOverlay.visibility == View.GONE) return
+        isPreloaderDismissed = true
+        preloaderAnimators.forEach { it.cancel() }
+        preloaderAnimators.clear()
+        binding.preloaderOverlay.animate().cancel()
+        binding.preloaderOverlay.visibility = View.GONE
+    }
+
     private fun setupHeaderActions() {
-        updateNetworkButtonText()
+        updateNetworkButtonText(animatePop = false)
+
+        headerLiveDotAnimator?.cancel()
+        headerLiveDotAnimator = ObjectAnimator.ofPropertyValuesHolder(
+            binding.vLiveStatusDot,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 0.80f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.80f),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.42f)
+        ).apply {
+            duration = 900L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            start()
+        }
+
+        attachStylishButtonAnimation(binding.btnNetworkSwitch)
+        attachStylishButtonAnimation(binding.btnNotifications)
+        attachStylishButtonAnimation(binding.btnMoreMenu)
+        attachStylishButtonAnimation(binding.tvWatchTimePill)
 
         binding.btnNetworkSwitch.setOnClickListener {
             val next = if (store.getNetwork() == "jazz_tv") "zong_tv" else "jazz_tv"
             store.saveNetwork(next)
-            updateNetworkButtonText()
+            updateNetworkButtonText(animatePop = true)
             selectedCategory = "all"
             renderCategoryChips()
             renderFilteredChannels(autoPlayFirst = true)
@@ -1115,8 +1260,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateNetworkButtonText() {
+    private fun updateNetworkButtonText(animatePop: Boolean = true) {
         binding.btnNetworkSwitch.text = if (store.getNetwork() == "jazz_tv") "Jazz TV" else "Zong TV"
+        if (animatePop) popView(binding.btnNetworkSwitch)
     }
 
     private fun setupSearchAndRefresh() {
@@ -1434,6 +1580,7 @@ class MainActivity : AppCompatActivity() {
                     setChipStrokeColorResource(
                         if (isChecked) R.color.marko_cyan else R.color.marko_border
                     )
+                    attachStylishButtonAnimation(this)
                     setOnClickListener {
                         selectedCategory = key
                         renderCategoryChips()
@@ -1941,6 +2088,7 @@ class MainActivity : AppCompatActivity() {
     private fun showUserRegisterDialog() {
         if (isFinishing || isDestroyed || isUserBlocked) return
         if (registerDialog?.isShowing == true) return
+        hidePreloaderImmediately()
 
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_user_register, null)
         val etName = dialogView.findViewById<EditText>(R.id.etUsername)
@@ -2067,6 +2215,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun enforceBlockedState(reason: String) {
         isUserBlocked = true
+        hidePreloaderImmediately()
         registerDialog?.dismiss()
         registerDialog = null
         welcomeDialog?.dismiss()
@@ -2240,10 +2389,36 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWelcomeDialog() {
         if (isFinishing || isDestroyed || isUserBlocked) return
+        if (welcomeDialog?.isShowing == true) return
+        hidePreloaderImmediately()
+
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_welcome, null)
+        val rootCard = view.findViewById<View>(R.id.welcomeCardRoot)
+        val btnClose = view.findViewById<View>(R.id.btnWelcomeClose)
+        val ringOuter = view.findViewById<View>(R.id.ivWelcomeRingOuter)
+        val ringInner = view.findViewById<View>(R.id.ivWelcomeRingInner)
+        val ivLogo = view.findViewById<View>(R.id.ivWelcomeLogo)
+        val tvEyebrow = view.findViewById<View>(R.id.tvWelcomeEyebrow)
+        val tvBrand = view.findViewById<View>(R.id.tvWelcomeBrand)
         val tvInfo = view.findViewById<TextView>(R.id.tvWelcomeUserInfo)
+        val motionStrip = view.findViewById<View>(R.id.welcomeMotionStrip)
+        val vLiveDot = view.findViewById<View>(R.id.vWelcomeLiveDot)
+        val eqBars = listOf<View>(
+            view.findViewById(R.id.eqBar1),
+            view.findViewById(R.id.eqBar2),
+            view.findViewById(R.id.eqBar3),
+            view.findViewById(R.id.eqBar4),
+            view.findViewById(R.id.eqBar5)
+        )
+        val featuresCard = view.findViewById<View>(R.id.welcomeFeaturesCard)
+        val btnStart = view.findViewById<View>(R.id.btnWelcomeStart)
+        val vShimmer = view.findViewById<View>(R.id.vWelcomeStartShimmer)
+        val btnChat = view.findViewById<View>(R.id.btnWelcomeChat)
         val btnWa = view.findViewById<View>(R.id.btnWelcomeWhatsapp)
         val btnShare = view.findViewById<View>(R.id.btnWelcomeShare)
+        val btnAccount = view.findViewById<View>(R.id.btnWelcomeAccount)
+        val row1 = view.findViewById<View>(R.id.welcomeBtnGridRow1)
+        val row2 = view.findViewById<View>(R.id.welcomeBtnGridRow2)
         val cbHide = view.findViewById<CheckBox>(R.id.cbDontShowWelcome)
 
         val name = store.getUsername() ?: "Guest"
@@ -2251,18 +2426,156 @@ class MainActivity : AppCompatActivity() {
         val total = store.getTotalUsers()
         tvInfo.text = if (total > 0) "Hi, $name (#$uid) · $total Family Members" else "Hi, $name (#$uid) · Live TV Ready"
 
-        btnWa.setOnClickListener { openWhatsappChannel() }
-        btnShare.setOnClickListener { shareApp() }
+        val animators = mutableListOf<Animator>()
 
         val dlg = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MarkoKing_Dialog)
             .setView(view)
-            .setPositiveButton("Start Watching") { _, _ ->
-                if (cbHide.isChecked) {
-                    store.setWelcomeHidden(true)
-                }
-            }
             .create()
         welcomeDialog = dlg
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        fun dismissWithAnimation(afterAction: (() -> Unit)? = null) {
+            if (cbHide.isChecked) {
+                store.setWelcomeHidden(true)
+            }
+            rootCard.animate()
+                .alpha(0f)
+                .scaleX(0.88f)
+                .scaleY(0.88f)
+                .translationY(36f)
+                .setDuration(220L)
+                .withEndAction {
+                    dlg.dismiss()
+                    afterAction?.invoke()
+                }
+                .start()
+        }
+
+        listOf(btnClose, btnStart, btnChat, btnWa, btnShare, btnAccount).forEach {
+            attachStylishButtonAnimation(it)
+        }
+
+        btnClose.setOnClickListener { dismissWithAnimation() }
+        btnStart.setOnClickListener {
+            dismissWithAnimation {
+                if (currentChannel == null) {
+                    renderFilteredChannels(autoPlayFirst = true)
+                } else if (player?.isPlaying != true) {
+                    player?.play()
+                }
+            }
+        }
+        btnChat.setOnClickListener { dismissWithAnimation { showAdminChatDialog() } }
+        btnWa.setOnClickListener { openWhatsappChannel() }
+        btnShare.setOnClickListener { shareApp() }
+        btnAccount.setOnClickListener { dismissWithAnimation { showAccountWatchDialog() } }
+
+        dlg.setOnShowListener {
+            // 1. Entrance spring animation for the whole Welcome showcase card
+            rootCard.alpha = 0f
+            rootCard.scaleX = 0.84f
+            rootCard.scaleY = 0.84f
+            rootCard.translationY = 56f
+            rootCard.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .translationY(0f)
+                .setDuration(440L)
+                .setInterpolator(OvershootInterpolator(1.06f))
+                .start()
+
+            // 2. Staggered reveal for inner elements
+            val stagedViews = listOf(tvEyebrow, tvBrand, tvInfo, motionStrip, featuresCard, btnStart, row1, row2)
+            stagedViews.forEachIndexed { idx, child ->
+                child.alpha = 0f
+                child.translationY = 24f
+                child.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setStartDelay(90L + idx * 55L)
+                    .setDuration(320L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+
+            // 3. Holographic dual-ring + logo video/motion loop
+            animators += ObjectAnimator.ofFloat(ringOuter, View.ROTATION, 0f, 360f).apply {
+                duration = 2800L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                start()
+            }
+            animators += ObjectAnimator.ofFloat(ringInner, View.ROTATION, 360f, 0f).apply {
+                duration = 2100L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                start()
+            }
+            animators += ObjectAnimator.ofPropertyValuesHolder(
+                ivLogo,
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 0.96f, 1.06f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.96f, 1.06f)
+            ).apply {
+                duration = 1100L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                start()
+            }
+
+            // 4. Live indicator dot & dancing equalizer video bars
+            animators += ObjectAnimator.ofPropertyValuesHolder(
+                vLiveDot,
+                PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.35f),
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 0.78f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.78f)
+            ).apply {
+                duration = 700L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                start()
+            }
+            eqBars.forEachIndexed { index, bar ->
+                bar.pivotY = bar.layoutParams.height.toFloat()
+                animators += ObjectAnimator.ofFloat(bar, View.SCALE_Y, 0.25f, 1.0f).apply {
+                    duration = (380L + index * 95L)
+                    startDelay = index * 80L
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.REVERSE
+                    start()
+                }
+            }
+
+            // 5. Continuous shimmer sweep & subtle breathing pulse on primary Start CTA
+            btnStart.post {
+                val width = btnStart.width.toFloat().coerceAtLeast(320f)
+                animators += ObjectAnimator.ofFloat(vShimmer, View.TRANSLATION_X, -110f, width + 110f).apply {
+                    duration = 1800L
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatDelay = 550L
+                    interpolator = DecelerateInterpolator()
+                    start()
+                }
+            }
+            animators += ObjectAnimator.ofPropertyValuesHolder(
+                btnStart,
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.022f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.022f)
+            ).apply {
+                duration = 1200L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                start()
+            }
+        }
+
+        dlg.setOnDismissListener {
+            animators.forEach { it.cancel() }
+            animators.clear()
+            if (welcomeDialog === dlg) {
+                welcomeDialog = null
+            }
+        }
         dlg.show()
     }
 
@@ -2484,8 +2797,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateNotificationBadge() {
         val count = store.getUnreadNotificationCount()
+        val wasVisible = binding.tvNotifBadge.visibility == View.VISIBLE
         binding.tvNotifBadge.visibility = if (count > 0) View.VISIBLE else View.GONE
         binding.tvNotifBadge.text = count.toString()
+        if (count > 0 && !wasVisible) {
+            popView(binding.tvNotifBadge)
+        }
     }
 
     private fun setupBackHandler() {
@@ -2554,6 +2871,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        preloaderAnimators.forEach { it.cancel() }
+        preloaderAnimators.clear()
+        headerLiveDotAnimator?.cancel()
+        headerLiveDotAnimator = null
         adminPollingJob?.cancel()
         autoSyncJob?.cancel()
         channelCheckJob?.cancel()

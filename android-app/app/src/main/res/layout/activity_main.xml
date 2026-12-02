@@ -13,35 +13,69 @@
         android:background="@color/marko_black"
         android:orientation="vertical">
 
-        <!-- Stylish Native Top App Bar -->
+        <!-- Website-Matched Glass Top App Bar -->
         <LinearLayout
             android:id="@+id/headerBar"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="58dp"
             android:background="@color/marko_surface"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="12dp">
+            android:paddingHorizontal="11dp">
 
-            <com.google.android.material.imageview.ShapeableImageView
-                android:layout_width="30dp"
-                android:layout_height="30dp"
-                android:contentDescription="@string/app_name"
-                android:scaleType="centerCrop"
-                android:src="@drawable/splash_logo"
-                app:shapeAppearanceOverlay="@style/ShapeAppearance.MarkoKing.Logo" />
+            <FrameLayout
+                android:id="@+id/brandAvatarWrap"
+                android:layout_width="36dp"
+                android:layout_height="36dp">
 
-            <TextView
+                <com.google.android.material.imageview.ShapeableImageView
+                    android:id="@+id/ivHeaderLogo"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_brand_avatar_frame"
+                    android:contentDescription="@string/app_name"
+                    android:padding="1.5dp"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/splash_logo"
+                    app:shapeAppearanceOverlay="@style/ShapeAppearance.MarkoKing.Logo" />
+
+                <View
+                    android:id="@+id/vLiveStatusDot"
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:layout_gravity="bottom|end"
+                    android:background="@drawable/bg_live_avatar_dot" />
+            </FrameLayout>
+
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="9dp"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/app_name"
-                android:textColor="@color/marko_white"
-                android:textSize="17sp"
-                android:textStyle="bold" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="MarkoKING"
+                    android:textColor="@color/marko_cyan"
+                    android:textSize="15.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:letterSpacing="0.08"
+                    android:maxLines="1"
+                    android:text="LIVE TV • ANDROID"
+                    android:textColor="@color/marko_muted"
+                    android:textSize="8.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvWatchTimePill"
@@ -52,7 +86,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:fontFamily="monospace"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="7dp"
                 android:paddingVertical="3dp"
                 android:text="00s"
                 android:textColor="@color/marko_green"
@@ -64,55 +98,74 @@
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="34dp"
-                android:layout_marginEnd="4dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:minWidth="0dp"
+                android:minHeight="0dp"
                 android:paddingHorizontal="11dp"
                 android:paddingVertical="0dp"
                 android:text="Jazz TV"
                 android:textAllCaps="false"
                 android:textColor="@color/marko_cyan"
-                android:textSize="12sp"
-                app:cornerRadius="10dp"
-                app:strokeColor="@color/marko_cyan" />
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                app:backgroundTint="#1A00F0FF"
+                app:cornerRadius="22dp"
+                app:icon="@drawable/ic_swap_horiz_24"
+                app:iconGravity="textStart"
+                app:iconPadding="4dp"
+                app:iconSize="15dp"
+                app:iconTint="@color/marko_cyan"
+                app:strokeColor="#7300F0FF"
+                app:strokeWidth="1dp" />
+
+            <FrameLayout
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="5dp">
+
+                <ImageButton
+                    android:id="@+id/btnNotifications"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_header_circle_btn"
+                    android:contentDescription="Notifications"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_bell_24"
+                    app:tint="@color/marko_white" />
+
+                <TextView
+                    android:id="@+id/tvNotifBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="17dp"
+                    android:layout_gravity="top|end"
+                    android:background="@drawable/bg_badge_circle_red"
+                    android:gravity="center"
+                    android:minWidth="17dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="0"
+                    android:textColor="@color/marko_white"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </FrameLayout>
 
             <FrameLayout
                 android:layout_width="38dp"
                 android:layout_height="38dp">
 
                 <ImageButton
-                    android:id="@+id/btnNotifications"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="Notifications"
-                    android:src="@drawable/ic_bell_24"
-                    app:tint="@color/marko_white" />
-
-                <TextView
-                    android:id="@+id/tvNotifBadge"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:layout_gravity="top|end"
-                    android:layout_margin="4dp"
-                    android:background="@drawable/bg_badge_red"
-                    android:gravity="center"
-                    android:text="0"
-                    android:textColor="@color/marko_white"
-                    android:textSize="9sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </FrameLayout>
-
-            <FrameLayout
-                android:layout_width="40dp"
-                android:layout_height="40dp">
-
-                <ImageButton
                     android:id="@+id/btnMoreMenu"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_header_circle_btn"
                     android:contentDescription="More Menu"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
                     android:src="@drawable/ic_more_vert_24"
                     app:tint="@color/marko_white" />
 
@@ -121,11 +174,16 @@
                     android:layout_width="9dp"
                     android:layout_height="9dp"
                     android:layout_gravity="top|end"
-                    android:layout_margin="6dp"
-                    android:background="@drawable/bg_badge_red"
+                    android:layout_margin="3dp"
+                    android:background="@drawable/bg_badge_circle_red"
                     android:visibility="gone" />
             </FrameLayout>
         </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/marko_border" />
 
         <!-- Admin Account Warning Banner -->
         <LinearLayout
@@ -876,6 +934,98 @@
         </LinearLayout>
 
     </LinearLayout>
+
+    <!-- Website-Matched Holographic Preloader Animation Overlay -->
+    <FrameLayout
+        android:id="@+id/preloaderOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/marko_black"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="visible">
+
+        <LinearLayout
+            android:id="@+id/preloaderContent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="24dp">
+
+            <FrameLayout
+                android:layout_width="126dp"
+                android:layout_height="126dp"
+                android:layout_marginBottom="18dp">
+
+                <ImageView
+                    android:id="@+id/ivPreloaderRingOuter"
+                    android:layout_width="126dp"
+                    android:layout_height="126dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/bg_holo_ring_outer" />
+
+                <ImageView
+                    android:id="@+id/ivPreloaderRingInner"
+                    android:layout_width="104dp"
+                    android:layout_height="104dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/bg_holo_ring_inner" />
+
+                <com.google.android.material.imageview.ShapeableImageView
+                    android:id="@+id/ivPreloaderLogo"
+                    android:layout_width="76dp"
+                    android:layout_height="76dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@string/app_name"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/splash_logo"
+                    app:shapeAppearanceOverlay="@style/ShapeAppearance.MarkoKing.Logo" />
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.08"
+                android:text="MARKOKING TV"
+                android:textColor="@color/marko_cyan"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="16dp"
+                android:letterSpacing="0.16"
+                android:text="NEXT-GEN LIVE STREAMING"
+                android:textColor="@color/marko_muted"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <ProgressBar
+                android:id="@+id/pbPreloader"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="220dp"
+                android:layout_height="6dp"
+                android:max="100"
+                android:progress="15"
+                android:progressDrawable="@drawable/bg_progress_gradient" />
+
+            <TextView
+                android:id="@+id/tvPreloaderStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Initializing System: 15%"
+                android:textColor="@color/marko_white"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
 
     <!-- Full-Screen Account Ban / IP Block Lock Overlay -->
     <FrameLayout

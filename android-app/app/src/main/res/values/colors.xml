@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="marko_black">#000000</color>
-    <color name="marko_surface">#111318</color>
-    <color name="marko_surface_elevated">#1E232D</color>
-    <color name="marko_border">#2E3545</color>
-    <color name="marko_cyan">#00FFFF</color>
-    <color name="marko_red">#E50914</color>
-    <color name="marko_green">#22C55E</color>
+    <color name="marko_black">#060913</color>
+    <color name="marko_surface">#0D1426</color>
+    <color name="marko_surface_elevated">#111A30</color>
+    <color name="marko_border">#2994A3B8</color>
+    <color name="marko_cyan">#00F0FF</color>
+    <color name="marko_purple">#A855F7</color>
+    <color name="marko_red">#FF2A55</color>
+    <color name="marko_green">#10B981</color>
     <color name="marko_amber">#F59E0B</color>
-    <color name="marko_white">#FFFFFF</color>
+    <color name="marko_white">#F8FAFC</color>
     <color name="marko_muted">#94A3B8</color>
-    <color name="ic_launcher_background">#000000</color>
+    <color name="ic_launcher_background">#060913</color>
 </resources>
