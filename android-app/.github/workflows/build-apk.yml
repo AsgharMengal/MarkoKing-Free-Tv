@@ -58,9 +58,9 @@ jobs:
       - name: Prepare Release Files
         run: |
           mkdir -p release-dist
-          cp app/build/outputs/apk/release/*.apk release-dist/MarkoKING-LiveTV-v2.0.1.apk
-          cp app/build/outputs/apk/debug/*.apk release-dist/MarkoKING-LiveTV-v2.0.1-debug.apk
-          cp app/build/outputs/bundle/release/*.aab release-dist/MarkoKING-LiveTV-v2.0.1.aab
+          cp app/build/outputs/apk/release/*.apk release-dist/MarkoKING-LiveTV-v3.0.0.apk
+          cp app/build/outputs/apk/debug/*.apk release-dist/MarkoKING-LiveTV-v3.0.0-debug.apk
+          cp app/build/outputs/bundle/release/*.aab release-dist/MarkoKING-LiveTV-v3.0.0.aab
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
@@ -71,14 +71,14 @@ jobs:
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.1-${{ github.run_number }}
-          name: MarkoKING Live Tv v2.0.1 (Build #${{ github.run_number }})
+          tag_name: v3.0.0-${{ github.run_number }}
+          name: MarkoKING Live Tv v3.0.0 (Build #${{ github.run_number }})
           body: |
-            Direct installable Android APK for **MarkoKING Live Tv**.
-            - Download `MarkoKING-LiveTV-v2.0.1.apk` and install directly on Android.
-            - Fixed Online channels falsely turning Offline when tapped (dedicated Media3 TrackSelector per player slot, live window auto-recovery, and automatic multi-link stream failover).
-            - Upgraded Fast-Play 150ms instant start, Dual-Player seamless channel switching, and automatic API updates from `markoking.free.nf`.
+            Direct installable Android APK for **MarkoKING Live Tv v3.0.0**.
+            - Download `MarkoKING-LiveTV-v3.0.0.apk` and install directly on Android.
+            - Added full Admin Panel parity: IP-bound single account auto-restore, real-time Account Warning banner & ack, full-screen Account Ban & IP Block lock with appeal support, 15s live heartbeat & Watch Time telemetry, Live Marquee Ticker, Recent channels filter, and chat unread badge.
+            - Powered by Dual Media3 ExoPlayer 1.5.1 with 150ms fast start, seamless channel switching, and offline bundled channel fallback.
           files: |
-            release-dist/MarkoKING-LiveTV-v2.0.1.apk
-            release-dist/MarkoKING-LiveTV-v2.0.1-debug.apk
-            release-dist/MarkoKING-LiveTV-v2.0.1.aab
+            release-dist/MarkoKING-LiveTV-v3.0.0.apk
+            release-dist/MarkoKING-LiveTV-v3.0.0-debug.apk
+            release-dist/MarkoKING-LiveTV-v3.0.0.aab

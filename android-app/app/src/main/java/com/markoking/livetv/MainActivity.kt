@@ -32,6 +32,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
@@ -64,6 +65,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import coil.load
 import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.markoking.livetv.data.LocalStore
 import com.markoking.livetv.data.MarkoApiClient
 import com.markoking.livetv.databinding.ActivityMainBinding
@@ -158,6 +161,32 @@ class MainActivity : AppCompatActivity() {
         finish()
     }
 
+    // Account IP Binding, Warning, Ban Lock, Watch Telemetry State
+    private var isUserBlocked = false
+    private var totalWatchSeconds: Long = 0L
+    private var pendingWatchDelta: Int = 0
+    private val channelWatchHistory = LinkedHashMap<String, Long>()
+    private var registerDialog: AlertDialog? = null
+    private var welcomeDialog: AlertDialog? = null
+    private var isLifecyclePaused = false
+
+    private var adminPollingJob: Job? = null
+    private var autoSyncJob: Job? = null
+    private var channelCheckJob: Job? = null
+    private var heartbeatJob: Job? = null
+    private var watchTickJob: Job? = null
+    private var activeChatPollJob: Job? = null
+    private var lastChannelsSignature: String = ""
+    private var lastAutoSyncAtMs: Long = 0L
+    private var updateDialogShownForVersion: String = ""
+    private val channelStatusMap = mutableMapOf<String, ChannelStatus>()
+    private val verifiedOnlineAtMap = mutableMapOf<String, Long>()
+
+    private var lastRxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
+    private var lastSpeedTickMs: Long = 0L
+    private var latestBytesPerSec: Long = 0L
+    private var currentSpeedFormatted: String = "0 KB/s"
+
     private val loaderTickRunnable = object : Runnable {
         override fun run() {
             if (binding.playerLoaderOverlay.visibility == View.VISIBLE) {
@@ -200,20 +229,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var adminPollingJob: Job? = null
-    private var autoSyncJob: Job? = null
-    private var channelCheckJob: Job? = null
-    private var lastChannelsSignature: String = ""
-    private var lastAutoSyncAtMs: Long = 0L
-    private var updateDialogShownForVersion: String = ""
-    private val channelStatusMap = mutableMapOf<String, ChannelStatus>()
-    private val verifiedOnlineAtMap = mutableMapOf<String, Long>()
-
-    private var lastRxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
-    private var lastSpeedTickMs: Long = 0L
-    private var latestBytesPerSec: Long = 0L
-    private var currentSpeedFormatted: String = "0 KB/s"
-
     private val speedMeterRunnable = object : Runnable {
         override fun run() {
             val online = isOnline()
@@ -255,6 +270,7 @@ class MainActivity : AppCompatActivity() {
 
     private val categoryOrder = listOf(
         "all" to "All",
+        "recent" to "Recent",
         "favorites" to "★ Favorites",
         "sports" to "Sports",
         "news" to "News",
@@ -282,6 +298,9 @@ class MainActivity : AppCompatActivity() {
         maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         currentVolumeFloat = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
 
+        totalWatchSeconds = store.getWatchSeconds()
+        channelWatchHistory.putAll(store.getChannelHistory())
+
         mainHandler.postDelayed({ keepSplashOnScreen = false }, 850L)
 
         setupSystemBars()
@@ -289,26 +308,23 @@ class MainActivity : AppCompatActivity() {
         setupMxControls()
         setupChannelGrid()
         setupHeaderActions()
+        setupTickerAndTelemetryViews()
         setupSearchAndRefresh()
         setupBackHandler()
 
         loadInitialData()
-        ensureUserRegistrationAndWelcome()
+        startServerAccountAndRegistrationFlow()
         startAdminPolling()
         startAutoSyncPolling()
+        startWatchAndHeartbeatLoops()
         startPerSecondSpeedMeter()
 
-        // Sync initial physical orientation if launched in landscape
         applyFullscreenState(
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
             lockSensor = false
         )
     }
 
-    /**
-     * Auto Rotate Screen: Automatically enters Fullscreen Landscape on horizontal rotation
-     * and returns to Portrait docked view when held vertically.
-     */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val isLand = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -331,6 +347,101 @@ class MainActivity : AppCompatActivity() {
             }
             insets
         }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.blockedOverlay) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+    }
+
+    private fun setupTickerAndTelemetryViews() {
+        applyLiveTicker(store.getTickerText())
+        updateTelemetryViews()
+        updateChatUnreadBadge()
+
+        binding.tvWatchTimePill.setOnClickListener {
+            showAccountWatchDialog()
+        }
+
+        binding.btnAckWarning.setOnClickListener {
+            acknowledgeWarning()
+        }
+
+        binding.btnNowReload.setOnClickListener {
+            val ch = currentChannel ?: return@setOnClickListener
+            Toast.makeText(this, "Reconnecting ${ch.name}…", Toast.LENGTH_SHORT).show()
+            playChannel(ch, forceRefreshStream = true)
+        }
+
+        binding.btnNowFav.setOnClickListener {
+            val ch = currentChannel ?: return@setOnClickListener
+            toggleChannelFavorite(ch)
+        }
+
+        binding.btnRequestChannelChat.setOnClickListener {
+            val prefill = if (searchQuery.isNotBlank()) {
+                "Please add channel: $searchQuery"
+            } else {
+                "Please add channel: "
+            }
+            showAdminChatDialog(prefill = prefill)
+        }
+
+        binding.btnBlockedSupport.setOnClickListener {
+            val uid = store.getUserId() ?: "000000"
+            showAdminChatDialog(prefill = "Account Appeal (#$uid): ")
+        }
+
+        binding.btnBlockedRetry.setOnClickListener {
+            Toast.makeText(this, "Checking account status…", Toast.LENGTH_SHORT).show()
+            verifyServerAccountAndStatus(showToastIfUnblocked = true)
+        }
+    }
+
+    private fun applyLiveTicker(text: String?) {
+        val clean = text?.trim().orEmpty()
+        if (clean.isNotEmpty()) {
+            store.saveTickerText(clean)
+            binding.tvLiveTicker.text = clean
+        } else {
+            binding.tvLiveTicker.text = store.getTickerText()
+        }
+        binding.tvLiveTicker.isSelected = true
+    }
+
+    private fun updateTelemetryViews() {
+        binding.tvWatchTimePill.text = LocalStore.formatWatchDuration(totalWatchSeconds)
+    }
+
+    private fun updateChatUnreadBadge() {
+        binding.tvMoreUnreadDot.visibility = if (store.hasUnreadAdminChat()) View.VISIBLE else View.GONE
+    }
+
+    private fun updateNowPlayingBar(channel: RawChannel?) {
+        if (channel == null) {
+            binding.tvNowPlayingTitle.text = "Channels"
+            binding.btnNowFav.setImageResource(R.drawable.ic_star_border_24)
+            return
+        }
+        binding.tvNowPlayingTitle.text = channel.name
+        val isFav = channel.id in store.getFavoriteIds()
+        binding.btnNowFav.setImageResource(
+            if (isFav) R.drawable.ic_star_24 else R.drawable.ic_star_border_24
+        )
+    }
+
+    private fun toggleChannelFavorite(channel: RawChannel) {
+        val added = store.toggleFavorite(channel.id)
+        channelAdapter.favoriteIds = store.getFavoriteIds()
+        updateNowPlayingBar(currentChannel)
+        renderCategoryChips()
+        if (selectedCategory == "favorites") renderFilteredChannels(autoPlayFirst = false)
+        Toast.makeText(
+            this,
+            if (added) "${channel.name} added to Favorites" else "${channel.name} removed from Favorites",
+            Toast.LENGTH_SHORT
+        ).show()
+        lifecycleScope.launch { sendHeartbeatNow() }
     }
 
     private fun setupPlayer() {
@@ -338,8 +449,8 @@ class MainActivity : AppCompatActivity() {
 
         fun createDedicatedTrackSelector(): DefaultTrackSelector {
             val adaptiveFactory = AdaptiveTrackSelection.Factory(
-                1_500, // Fast upgrade to Full HD when net is fast
-                2_500, // Fast step-down if bandwidth dips
+                1_500,
+                2_500,
                 2_500,
                 0.82f
             )
@@ -353,13 +464,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun createFastLoadControl(): DefaultLoadControl {
-            // Ultra-fast Live TV LoadControl (~150ms instant start)
             return DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    1_200,  // minBufferMs
-                    18_000, // maxBufferMs
-                    150,    // bufferForPlaybackMs (instant start)
-                    450     // bufferForPlaybackAfterRebufferMs
+                    1_200,
+                    18_000,
+                    150,
+                    450
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
@@ -404,6 +514,10 @@ class MainActivity : AppCompatActivity() {
                         private fun isActiveSlot(): Boolean = activeSlot == slotIndex
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (isUserBlocked) {
+                                exo.pause()
+                                return
+                            }
                             if (isActiveSlot()) {
                                 when (playbackState) {
                                     Player.STATE_BUFFERING -> {
@@ -430,7 +544,6 @@ class MainActivity : AppCompatActivity() {
                                     else -> Unit
                                 }
                             } else {
-                                // Standby slot: promote live immediately once ready!
                                 if (playbackState == Player.STATE_READY && pendingChannel != null) {
                                     promoteStandbyToLive()
                                 }
@@ -438,6 +551,7 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         override fun onRenderedFirstFrame() {
+                            if (isUserBlocked) return
                             if (isActiveSlot()) {
                                 hasLiveVideoFrame = true
                                 hidePlayerLoader()
@@ -452,7 +566,7 @@ class MainActivity : AppCompatActivity() {
                             binding.btnPlayPause.setImageResource(
                                 if (isPlaying) R.drawable.ic_pause_24 else R.drawable.ic_play_24
                             )
-                            if (isPlaying) {
+                            if (isPlaying && !isUserBlocked) {
                                 hasLiveVideoFrame = true
                                 hidePlayerLoader()
                                 currentChannel?.let { markChannelOnlineVerified(it) }
@@ -471,7 +585,7 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
-                            // Auto-recover live stream if buffer slipped behind live HLS window
+                            if (isUserBlocked) return
                             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                                 exo.seekToDefaultPosition()
                                 exo.prepare()
@@ -556,9 +670,9 @@ class MainActivity : AppCompatActivity() {
         val estBps = maxOf(latestBytesPerSec * 8L, bandwidthMeter.bitrateEstimate)
         val kbPerSec = estBps / 8192.0
         val maxBitrate = when {
-            estBps <= 0L || kbPerSec >= 220.0 -> Int.MAX_VALUE // Full HD 1080p unlocked
-            kbPerSec >= 90.0 -> 1_600_000                      // Smooth Normal HD/SD
-            else -> 700_000                                    // Smooth Low on weak network
+            estBps <= 0L || kbPerSec >= 220.0 -> Int.MAX_VALUE
+            kbPerSec >= 90.0 -> 1_600_000
+            else -> 700_000
         }
         selector.setParameters(
             selector.buildUponParameters()
@@ -615,6 +729,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPlayerLoader() {
+        if (isUserBlocked) return
         binding.tvLoadingChannelTitle.text = currentChannel?.name ?: "MarkoKING Live Tv"
         binding.mxControlsOverlay.visibility = View.GONE
         if (binding.playerLoaderOverlay.visibility != View.VISIBLE) {
@@ -633,7 +748,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvPlayerLoadingPercent.text = "Loading... 100%"
             mainHandler.postDelayed({
                 binding.playerLoaderOverlay.visibility = View.GONE
-                if (controlsVisible && !isControlsLocked) {
+                if (controlsVisible && !isControlsLocked && !isUserBlocked) {
                     binding.mxControlsOverlay.visibility = View.VISIBLE
                 }
             }, 120L)
@@ -662,6 +777,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onDoubleTapCenter() {
+                if (isUserBlocked) return
                 val exo = player ?: return
                 if (exo.isPlaying) exo.pause() else exo.play()
                 showControlsTemporarily()
@@ -735,6 +851,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnPlayPause.setOnClickListener {
+            if (isUserBlocked) return@setOnClickListener
             val exo = player ?: return@setOnClickListener
             if (exo.isPlaying) exo.pause() else exo.play()
             showControlsTemporarily()
@@ -773,6 +890,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnLiveSync.setOnClickListener {
+            if (isUserBlocked) return@setOnClickListener
             player?.seekToDefaultPosition()
             player?.play()
             Toast.makeText(this, "Synced to Live", Toast.LENGTH_SHORT).show()
@@ -848,7 +966,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun zapChannel(delta: Int) {
-        if (visibleChannels.isEmpty()) return
+        if (isUserBlocked || visibleChannels.isEmpty()) return
         val currentIdx = visibleChannels.indexOfFirst { it.uniqueKey() == currentChannel?.uniqueKey() }
         val nextIdx = if (currentIdx == -1) 0 else (currentIdx + delta + visibleChannels.size) % visibleChannels.size
         playChannel(visibleChannels[nextIdx])
@@ -882,16 +1000,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupChannelGrid() {
         channelAdapter = ChannelAdapter(
             onChannelClick = { channel -> playChannel(channel) },
-            onFavoriteToggle = { channel ->
-                val added = store.toggleFavorite(channel.id)
-                channelAdapter.favoriteIds = store.getFavoriteIds()
-                if (selectedCategory == "favorites") renderFilteredChannels(autoPlayFirst = false)
-                Toast.makeText(
-                    this,
-                    if (added) "${channel.name} added to Favorites" else "${channel.name} removed from Favorites",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+            onFavoriteToggle = { channel -> toggleChannelFavorite(channel) }
         )
         channelAdapter.favoriteIds = store.getFavoriteIds()
         binding.rvChannels.layoutManager = GridLayoutManager(this, 3)
@@ -920,6 +1029,7 @@ class MainActivity : AppCompatActivity() {
                 if (next == "jazz_tv") "Switched to Jazz TV" else "Switched to Zong TV",
                 Toast.LENGTH_SHORT
             ).show()
+            lifecycleScope.launch { sendHeartbeatNow() }
         }
 
         binding.btnNotifications.setOnClickListener {
@@ -935,6 +1045,9 @@ class MainActivity : AppCompatActivity() {
         val wrapper = ContextThemeWrapper(this, R.style.ThemeOverlay_MarkoKing_Dialog)
         val popup = PopupMenu(wrapper, anchor)
         popup.menuInflater.inflate(R.menu.menu_main_more, popup.menu)
+        if (store.hasUnreadAdminChat()) {
+            popup.menu.findItem(R.id.menu_chats)?.title = "Chats (New Reply ●)"
+        }
         try {
             val field = popup.javaClass.getDeclaredField("mPopup")
             field.isAccessible = true
@@ -946,21 +1059,29 @@ class MainActivity : AppCompatActivity() {
         }
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                R.id.menu_share_app -> {
-                    shareApp()
-                    true
-                }
-                R.id.menu_whatsapp_channel -> {
-                    openWhatsappChannel()
+                R.id.menu_account -> {
+                    showAccountWatchDialog()
                     true
                 }
                 R.id.menu_chats -> {
                     showAdminChatDialog()
                     true
                 }
+                R.id.menu_sleep_timer -> {
+                    showSleepTimerDialog()
+                    true
+                }
                 R.id.menu_channels_load -> {
                     Toast.makeText(this, "Loading & checking live channels…", Toast.LENGTH_SHORT).show()
                     syncFromWebsite(manual = true)
+                    true
+                }
+                R.id.menu_whatsapp_channel -> {
+                    openWhatsappChannel()
+                    true
+                }
+                R.id.menu_share_app -> {
+                    shareApp()
                     true
                 }
                 else -> false
@@ -1024,23 +1145,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadBundledFallbackChannels(): List<RawChannel> {
+        return try {
+            val raw = assets.open("channels_fallback.json").bufferedReader().use { it.readText() }
+            val type = object : TypeToken<List<RawChannel>>() {}.type
+            val parsed: List<RawChannel> = Gson().fromJson(raw, type) ?: emptyList()
+            parsed.filter { !it.hidden }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun loadInitialData() {
-        val cached = store.getSavedChannels()
-        if (cached.isNotEmpty()) {
-            allChannels = cached
-            lastChannelsSignature = cached.joinToString("||") { it.contentSignature() }
+        val saved = store.getSavedChannels().filter { !it.hidden }
+        val initial = saved.ifEmpty {
+            val bundled = loadBundledFallbackChannels()
+            if (bundled.isNotEmpty()) store.saveChannels(bundled)
+            bundled
+        }
+
+        if (initial.isNotEmpty()) {
+            allChannels = initial
+            lastChannelsSignature = initial.joinToString("||") { it.contentSignature() }
             keepSplashOnScreen = false
             binding.offlineBanner.visibility = View.GONE
             renderCategoryChips()
             renderFilteredChannels(autoPlayFirst = true)
             if (isOnline()) {
-                startChannelHealthChecks(cached)
+                startChannelHealthChecks(initial)
             }
         }
 
         if (isOnline()) {
             syncFromWebsite(manual = false)
-        } else if (cached.isEmpty()) {
+        } else if (initial.isEmpty()) {
             keepSplashOnScreen = false
             binding.offlineBanner.visibility = View.VISIBLE
         } else {
@@ -1049,16 +1187,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Background Real-Time Auto Sync: polls markoking.free.nf every 30 seconds
-     * so newly added/updated channels or app updates take effect automatically.
-     */
     private fun startAutoSyncPolling() {
         autoSyncJob?.cancel()
         autoSyncJob = lifecycleScope.launch {
             while (isActive) {
                 delay(30_000L)
-                if (isOnline()) {
+                if (isOnline() && !isUserBlocked) {
                     syncFromWebsite(manual = false)
                 }
             }
@@ -1082,7 +1216,9 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val versionInfo = api.fetchVersionInfo()
-                val channels = api.fetchChannels()
+                versionInfo?.tickerText?.let { applyLiveTicker(it) }
+
+                val channels = api.fetchChannels().filter { !it.hidden }
                 if (channels.isNotEmpty()) {
                     val newSignature = channels.joinToString("||") { it.contentSignature() }
                     val channelsChanged = newSignature != lastChannelsSignature
@@ -1098,13 +1234,13 @@ class MainActivity : AppCompatActivity() {
                         renderFilteredChannels(autoPlayFirst = currentChannel == null)
                         startChannelHealthChecks(channels)
 
-                        // If current live channel's stream link updated in API, switch seamlessly
                         currentChannel?.let { liveCh ->
                             val updatedLive = channels.firstOrNull { it.uniqueKey() == liveCh.uniqueKey() }
                             if (updatedLive != null && updatedLive.contentSignature() != liveCh.contentSignature()) {
                                 val oldUrl = liveCh.getAutoUrlForSpeed(latestBytesPerSec).first
                                 val newUrl = updatedLive.getAutoUrlForSpeed(latestBytesPerSec).first
                                 currentChannel = updatedLive
+                                updateNowPlayingBar(updatedLive)
                                 if (!newUrl.isNullOrBlank() && newUrl != oldUrl) {
                                     playChannel(updatedLive, forceRefreshStream = true)
                                 }
@@ -1153,7 +1289,7 @@ class MainActivity : AppCompatActivity() {
                         )
                     )
                     updateNotificationBadge()
-                    if (manual || savedV != "1.0") {
+                    if (manual || savedV != "7.1") {
                         Toast.makeText(
                             this@MainActivity,
                             "Auto-updated to v$remoteVersion (${channels.size} channels)",
@@ -1164,7 +1300,6 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this@MainActivity, "Synced from website", Toast.LENGTH_SHORT).show()
                 }
 
-                // Check for APK / App binary update if API provides app_version or apk_url
                 checkAndPromptApkUpdate(versionInfo)
             } catch (_: Exception) {
                 if (allChannels.isEmpty()) {
@@ -1186,7 +1321,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkAndPromptApkUpdate(info: VersionResponse?) {
-        if (info == null || isFinishing || isDestroyed) return
+        if (info == null || isFinishing || isDestroyed || isUserBlocked) return
         val downloadUrl = info.resolvedDownloadUrl()
         val remoteAppVer = info.appVersion?.trim().takeUnless { it.isNullOrBlank() } ?: return
         if (remoteAppVer == BuildConfig.VERSION_NAME) return
@@ -1226,7 +1361,6 @@ class MainActivity : AppCompatActivity() {
         val activeNetwork = store.getNetwork()
         val prioritized = channels.sortedBy { if (it.network == activeNetwork) 0 else 1 }
 
-        // Preserve already verified ONLINE badges so UI never flickers back to Checking
         var addedChecking = false
         prioritized.forEach { ch ->
             val key = ch.uniqueKey()
@@ -1247,7 +1381,6 @@ class MainActivity : AppCompatActivity() {
                     val status = semaphore.withPermit {
                         api.probeChannelStatus(ch)
                     }
-                    // If verified online via actual playback recently (<5m) or currently active, keep Online
                     val recentlyPlayedOk =
                         (System.currentTimeMillis() - (verifiedOnlineAtMap[key] ?: 0L)) < 300_000L
                     val isCurrentlyLive =
@@ -1271,12 +1404,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderCategoryChips() {
         val network = store.getNetwork()
-        val networkChannels = allChannels.filter { it.network == network }
+        val networkChannels = allChannels.filter { !it.hidden && it.network == network }
         val availableCats = networkChannels.map { it.mainCategory.lowercase() }.toSet()
+        val networkIds = networkChannels.map { it.id }.toSet()
+        val hasRecent = store.getRecentChannelOrder().any { it in networkIds }
 
         binding.chipGroupCategories.removeAllViews()
         categoryOrder.forEach { (key, label) ->
-            if (key == "all" || key == "favorites" || key in availableCats) {
+            val shouldShow = when (key) {
+                "all", "favorites" -> true
+                "recent" -> hasRecent
+                else -> key in availableCats
+            }
+            if (shouldShow) {
                 val chip = Chip(this).apply {
                     text = label
                     isCheckable = true
@@ -1310,17 +1450,25 @@ class MainActivity : AppCompatActivity() {
         val recentOrder = store.getRecentChannelOrder()
         val favs = store.getFavoriteIds()
 
-        val filtered = allChannels
-            .filter { it.network == network }
+        val baseList = allChannels
+            .filter { !it.hidden && it.network == network }
             .filter {
                 when (selectedCategory) {
                     "all" -> true
+                    "recent" -> it.id in recentOrder
                     "favorites" -> it.id in favs
                     else -> it.mainCategory.equals(selectedCategory, ignoreCase = true)
                 }
             }
             .filter { searchQuery.isEmpty() || it.name.contains(searchQuery, ignoreCase = true) }
-            .sortedWith(
+
+        val filtered = if (selectedCategory == "recent") {
+            baseList.sortedBy {
+                val idx = recentOrder.indexOf(it.id)
+                if (idx == -1) Int.MAX_VALUE else idx
+            }
+        } else {
+            baseList.sortedWith(
                 compareBy<RawChannel>(
                     { if (it.id in favs) 0 else 1 },
                     {
@@ -1329,20 +1477,25 @@ class MainActivity : AppCompatActivity() {
                     }
                 )
             )
+        }
 
         visibleChannels = filtered
         channelAdapter.favoriteIds = favs
         channelAdapter.submitList(filtered)
         fsChannelAdapter.submit(filtered, currentChannel?.uniqueKey())
 
-        binding.tvEmptyState.visibility = if (filtered.isEmpty() && allChannels.isNotEmpty()) View.VISIBLE else View.GONE
+        binding.emptyStateContainer.visibility =
+            if (filtered.isEmpty() && allChannels.isNotEmpty()) View.VISIBLE else View.GONE
 
-        if (autoPlayFirst && filtered.isNotEmpty()) {
-            playChannel(filtered.first())
+        if (autoPlayFirst && filtered.isNotEmpty() && !isUserBlocked) {
+            val lastId = store.getLastChannelId()
+            val resumeCh = lastId?.let { id -> filtered.firstOrNull { it.id == id } }
+            playChannel(resumeCh ?: filtered.first())
         }
     }
 
     private fun playChannel(channel: RawChannel, forceRefreshStream: Boolean = false) {
+        if (isUserBlocked) return
         val speedSnapshot = maxOf(latestBytesPerSec, bandwidthMeter.bitrateEstimate / 8L)
         val orderedLinks = channel.getOrderedPlayUrls(speedSnapshot)
         if (orderedLinks.isEmpty()) {
@@ -1362,7 +1515,6 @@ class MainActivity : AppCompatActivity() {
                 (forceRefreshStream || currentChannel?.uniqueKey() != channel.uniqueKey())
 
         if (canSeamlessSwitch && standbyPlayer != null) {
-            // Keep Channel A playing LIVE while Channel B pre-buffers silently in background!
             pendingChannel = channel
             pendingFailoverQueue = orderedLinks
             pendingFailoverIndex = 0
@@ -1383,7 +1535,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // Initial playback or recovery from offline/stopped state: play directly with full animated loader
         cancelPendingSwitch()
         currentChannel = channel
         activeFailoverQueue = orderedLinks
@@ -1394,14 +1545,16 @@ class MainActivity : AppCompatActivity() {
         channelAdapter.activeChannelKey = channel.uniqueKey()
         fsChannelAdapter.activeChannelKey = channel.uniqueKey()
         store.recordRecentChannel(channel.id)
+        store.saveLastChannelId(channel.id)
 
         applyNetworkAwareAutoTrackConstraints(activeTrackSelector)
 
-        binding.tvNowPlayingTitle.text = channel.name
+        updateNowPlayingBar(channel)
         binding.tvPlayerChannelTitle.text = channel.name
         binding.btnQuality.text = "Auto · $tierLabel"
 
         playStreamUrlDirect(autoUrl)
+        lifecycleScope.launch { sendHeartbeatNow() }
     }
 
     private fun prepareMediaOn(exo: ExoPlayer, url: String) {
@@ -1429,6 +1582,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun promoteStandbyToLive() {
         val nextCh = pendingChannel ?: return
+        if (isUserBlocked) {
+            cancelPendingSwitch()
+            return
+        }
         val newSlot = 1 - activeSlot
         val newPlayer = if (newSlot == 0) playerA else playerB
         val oldPlayer = if (activeSlot == 0) playerA else playerB
@@ -1444,7 +1601,6 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(pendingTickRunnable)
         binding.pendingSwitchPill.visibility = View.GONE
 
-        // Swap smoothly: bring prepared channel live, then silence & stop old channel
         newView.resizeMode = resizeModes[resizeModeIndex]
         newView.alpha = 1f
         oldView.alpha = 0f
@@ -1466,10 +1622,11 @@ class MainActivity : AppCompatActivity() {
         channelAdapter.activeChannelKey = nextCh.uniqueKey()
         fsChannelAdapter.activeChannelKey = nextCh.uniqueKey()
         store.recordRecentChannel(nextCh.id)
+        store.saveLastChannelId(nextCh.id)
 
         applyNetworkAwareAutoTrackConstraints(activeTrackSelector)
 
-        binding.tvNowPlayingTitle.text = nextCh.name
+        updateNowPlayingBar(nextCh)
         binding.tvPlayerChannelTitle.text = nextCh.name
         binding.btnQuality.text = "Auto · $pendingTierLabel"
 
@@ -1479,6 +1636,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnPlayPause.setImageResource(R.drawable.ic_pause_24)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         updateStyledSpeedViews()
+        lifecycleScope.launch { sendHeartbeatNow() }
     }
 
     private fun cancelPendingSwitch() {
@@ -1584,6 +1742,8 @@ class MainActivity : AppCompatActivity() {
         isFullscreen = fullscreen
         if (fullscreen) {
             binding.headerBar.visibility = View.GONE
+            binding.warningBanner.visibility = View.GONE
+            binding.tickerBar.visibility = View.GONE
             binding.controlsAndListContainer.visibility = View.GONE
             binding.btnFsChannels.visibility = View.VISIBLE
             binding.btnFullscreen.setImageResource(R.drawable.ic_fullscreen_exit_24)
@@ -1599,6 +1759,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             binding.fsChannelDrawer.visibility = View.GONE
             binding.headerBar.visibility = View.VISIBLE
+            binding.tickerBar.visibility = View.VISIBLE
             binding.controlsAndListContainer.visibility = View.VISIBLE
             binding.btnFsChannels.visibility = View.GONE
             binding.btnFullscreen.setImageResource(R.drawable.ic_fullscreen_24)
@@ -1621,6 +1782,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun enterPipSafely() {
+        if (isUserBlocked) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
@@ -1637,62 +1799,447 @@ class MainActivity : AppCompatActivity() {
         if (isInPictureInPictureMode) {
             setControlsVisible(false)
             binding.headerBar.visibility = View.GONE
+            binding.tickerBar.visibility = View.GONE
             binding.controlsAndListContainer.visibility = View.GONE
         } else if (!isFullscreen) {
             binding.headerBar.visibility = View.VISIBLE
+            binding.tickerBar.visibility = View.VISIBLE
             binding.controlsAndListContainer.visibility = View.VISIBLE
         }
     }
 
-    private fun ensureUserRegistrationAndWelcome() {
-        val existingName = store.getUsername()
-        val existingId = store.getUserId()
-        if (!existingName.isNullOrBlank() && !existingId.isNullOrBlank()) {
-            lifecycleScope.launch {
-                try {
-                    api.fetchTotalUsers()
-                } catch (_: Exception) {
-                }
-            }
-            if (!store.isWelcomeHidden()) {
-                mainHandler.postDelayed({ showWelcomeDialog() }, 500L)
+    // =========================================================================
+    // IP-BOUND ACCOUNT RESTORE, REGISTRATION, WARNING BANNER & BLOCK LOCK
+    // =========================================================================
+
+    private fun startServerAccountAndRegistrationFlow() {
+        verifyServerAccountAndStatus(showToastIfUnblocked = false, promptRegisterIfMissing = true)
+    }
+
+    private fun verifyServerAccountAndStatus(
+        showToastIfUnblocked: Boolean = false,
+        promptRegisterIfMissing: Boolean = false
+    ) {
+        if (!isOnline()) {
+            if (promptRegisterIfMissing && (store.getUsername().isNullOrBlank() || store.getUserId().isNullOrBlank())) {
+                showUserRegisterDialog()
             }
             return
         }
 
+        lifecycleScope.launch {
+            try {
+                val status = api.checkIpStatus()
+                if (status == null) {
+                    if (promptRegisterIfMissing && (store.getUsername().isNullOrBlank() || store.getUserId().isNullOrBlank())) {
+                        showUserRegisterDialog()
+                    }
+                    return@launch
+                }
+
+                status.tickerText?.let { applyLiveTicker(it) }
+
+                if (status.blocked) {
+                    enforceBlockedState(status.blockReason)
+                    return@launch
+                } else {
+                    clearBlockedState(showUnlockedToast = showToastIfUnblocked)
+                }
+
+                val existing = status.existingUser
+                if (status.hasAccount && existing != null && existing.id.isNotBlank()) {
+                    val hadNoLocalAccount = store.getUsername().isNullOrBlank() || store.getUserId().isNullOrBlank()
+                    val previousNetwork = store.getNetwork()
+
+                    store.saveUser(existing.id, existing.name)
+                    if (existing.watchSeconds > totalWatchSeconds) {
+                        totalWatchSeconds = existing.watchSeconds
+                        store.saveWatchSeconds(totalWatchSeconds)
+                    }
+                    val serverHist = existing.parsedChannelHistory()
+                    if (serverHist.isNotEmpty()) {
+                        serverHist.forEach { (ch, sec) ->
+                            val cur = channelWatchHistory[ch] ?: 0L
+                            if (sec > cur) channelWatchHistory[ch] = sec
+                        }
+                        store.saveChannelHistory(channelWatchHistory)
+                    }
+                    if (existing.favorites.isNotEmpty() && store.getFavoriteIds().isEmpty()) {
+                        store.setFavoriteIds(existing.favorites)
+                        channelAdapter.favoriteIds = store.getFavoriteIds()
+                    }
+                    if (existing.lastChannelId.isNotBlank() && store.getLastChannelId().isNullOrBlank()) {
+                        store.saveLastChannelId(existing.lastChannelId)
+                    }
+                    if (existing.latestAdminChatId > 0L) {
+                        store.saveLatestAdminChatId(existing.latestAdminChatId)
+                        updateChatUnreadBadge()
+                    }
+                    if (existing.network == "jazz_tv" || existing.network == "zong_tv") {
+                        if (hadNoLocalAccount || existing.network != previousNetwork) {
+                            store.saveNetwork(existing.network)
+                            updateNetworkButtonText()
+                            renderCategoryChips()
+                            renderFilteredChannels(autoPlayFirst = currentChannel == null)
+                        }
+                    }
+
+                    registerDialog?.dismiss()
+                    registerDialog = null
+                    updateTelemetryViews()
+                    updateNowPlayingBar(currentChannel)
+
+                    if (existing.blocked) {
+                        enforceBlockedState(existing.blockReason)
+                        return@launch
+                    }
+                    if (existing.warningMsg.isNotBlank() && !existing.warningAcked) {
+                        showWarningBanner(existing.warningMsg)
+                    }
+
+                    if (hadNoLocalAccount) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Welcome back, ${existing.name}! (Account #${existing.id} restored)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        if (!store.isWelcomeHidden()) {
+                            mainHandler.postDelayed({ showWelcomeDialog() }, 450L)
+                        }
+                    } else if (!store.isWelcomeHidden() && promptRegisterIfMissing && welcomeDialog == null) {
+                        mainHandler.postDelayed({ showWelcomeDialog() }, 500L)
+                    }
+
+                    api.fetchTotalUsers()
+                    sendHeartbeatNow()
+                    return@launch
+                }
+
+                // No IP account matched on server
+                val localName = store.getUsername()
+                val localId = store.getUserId()
+                if (localName.isNullOrBlank() || localId.isNullOrBlank()) {
+                    if (promptRegisterIfMissing) {
+                        showUserRegisterDialog()
+                    }
+                } else {
+                    // Ensure existing local user is synced to server & check welcome
+                    api.registerUser(localName, localId, store.getUserWhatsapp(), store.getNetwork())
+                    if (!store.isWelcomeHidden() && promptRegisterIfMissing) {
+                        mainHandler.postDelayed({ showWelcomeDialog() }, 500L)
+                    }
+                    sendHeartbeatNow()
+                }
+            } catch (_: Exception) {
+                if (promptRegisterIfMissing && (store.getUsername().isNullOrBlank() || store.getUserId().isNullOrBlank())) {
+                    showUserRegisterDialog()
+                }
+            }
+        }
+    }
+
+    private fun showUserRegisterDialog() {
+        if (isFinishing || isDestroyed || isUserBlocked) return
+        if (registerDialog?.isShowing == true) return
+
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_user_register, null)
         val etName = dialogView.findViewById<EditText>(R.id.etUsername)
+        val etWhatsapp = dialogView.findViewById<EditText>(R.id.etUserWhatsapp)
 
         val dialog = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MarkoKing_Dialog)
             .setView(dialogView)
             .setCancelable(false)
             .setPositiveButton("Continue", null)
             .create()
+        registerDialog = dialog
 
         dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val name = etName.text.toString().trim()
-                if (name.length < 3) {
+            val continueBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            continueBtn.setOnClickListener {
+                val inputName = etName.text.toString().trim()
+                val inputWa = etWhatsapp.text.toString().trim()
+                if (inputName.length < 3) {
                     etName.error = "Enter at least 3 characters"
                     return@setOnClickListener
                 }
-                val newId = Random.nextInt(100000, 999999).toString()
-                store.saveUser(newId, name)
-                dialog.dismiss()
+                continueBtn.isEnabled = false
+                continueBtn.text = "Checking..."
+
                 lifecycleScope.launch {
+                    val generatedId = Random.nextInt(100000, 999999).toString()
+                    var finalId = generatedId
+                    var finalName = inputName
+                    var restoredExisting = false
+
                     try {
-                        api.registerUserAndGetCount(name, newId)
+                        val ipStatus = api.checkIpStatus()
+                        if (ipStatus != null && ipStatus.blocked) {
+                            dialog.dismiss()
+                            registerDialog = null
+                            enforceBlockedState(ipStatus.blockReason)
+                            return@launch
+                        }
+                        if (ipStatus != null && ipStatus.hasAccount && ipStatus.existingUser != null) {
+                            val ex = ipStatus.existingUser
+                            finalId = ex.id
+                            finalName = ex.name
+                            restoredExisting = true
+                            if (ex.watchSeconds > totalWatchSeconds) {
+                                totalWatchSeconds = ex.watchSeconds
+                                store.saveWatchSeconds(totalWatchSeconds)
+                            }
+                            if (ex.favorites.isNotEmpty()) {
+                                store.setFavoriteIds(ex.favorites)
+                                channelAdapter.favoriteIds = store.getFavoriteIds()
+                            }
+                            if (ex.network == "jazz_tv" || ex.network == "zong_tv") {
+                                store.saveNetwork(ex.network)
+                                updateNetworkButtonText()
+                            }
+                            if (ex.warningMsg.isNotBlank() && !ex.warningAcked) {
+                                showWarningBanner(ex.warningMsg)
+                            }
+                        } else {
+                            val reg = api.registerUser(inputName, generatedId, inputWa, store.getNetwork())
+                            if (reg != null) {
+                                if (reg.userid.isNotBlank()) finalId = reg.userid
+                                if (reg.username.isNotBlank()) finalName = reg.username
+                                restoredExisting = reg.existingAccount
+                                if (reg.watchSeconds > totalWatchSeconds) {
+                                    totalWatchSeconds = reg.watchSeconds
+                                    store.saveWatchSeconds(totalWatchSeconds)
+                                }
+                                if (reg.favorites.isNotEmpty()) {
+                                    store.setFavoriteIds(reg.favorites)
+                                    channelAdapter.favoriteIds = store.getFavoriteIds()
+                                }
+                                if (reg.blocked) {
+                                    store.saveUser(finalId, finalName, inputWa)
+                                    dialog.dismiss()
+                                    registerDialog = null
+                                    enforceBlockedState(reg.blockReason)
+                                    return@launch
+                                }
+                                if (reg.warningMsg.isNotBlank() && !reg.warningAcked) {
+                                    showWarningBanner(reg.warningMsg)
+                                }
+                            }
+                        }
                     } catch (_: Exception) {
                     }
+
+                    store.saveUser(finalId, finalName, inputWa)
+                    updateTelemetryViews()
+                    dialog.dismiss()
+                    registerDialog = null
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (restoredExisting) "Welcome back, $finalName! (ID #$finalId restored)"
+                        else "Welcome, $finalName!",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    renderCategoryChips()
+                    renderFilteredChannels(autoPlayFirst = currentChannel == null)
                     showWelcomeDialog()
+                    sendHeartbeatNow()
                 }
             }
         }
         dialog.show()
     }
 
-    private fun showWelcomeDialog() {
+    private fun showWarningBanner(message: String) {
+        if (message.isBlank() || isFullscreen) return
+        binding.tvWarningMessage.text = message
+        binding.warningBanner.visibility = View.VISIBLE
+    }
+
+    private fun acknowledgeWarning() {
+        binding.warningBanner.visibility = View.GONE
+        val uid = store.getUserId() ?: return
+        lifecycleScope.launch {
+            try {
+                api.ackWarning(uid)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun enforceBlockedState(reason: String) {
+        isUserBlocked = true
+        registerDialog?.dismiss()
+        registerDialog = null
+        welcomeDialog?.dismiss()
+        welcomeDialog = null
+        binding.warningBanner.visibility = View.GONE
+
+        playerA?.pause()
+        playerB?.pause()
+        cancelPendingSwitch()
+        hidePlayerLoader()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        if (isFullscreen) {
+            applyFullscreenState(false, lockSensor = true)
+        }
+
+        val cleanReason = reason.trim().ifBlank {
+            "Your account or network access has been restricted by Admin."
+        }
+        val uid = store.getUserId() ?: "------"
+        binding.tvBlockedReason.text = cleanReason
+        binding.tvBlockedAccountId.text = "Account ID: #$uid"
+        binding.blockedOverlay.visibility = View.VISIBLE
+    }
+
+    private fun clearBlockedState(showUnlockedToast: Boolean = false) {
+        val wasBlocked = isUserBlocked
+        isUserBlocked = false
+        binding.blockedOverlay.visibility = View.GONE
+        if (wasBlocked) {
+            if (showUnlockedToast) {
+                Toast.makeText(this, "Access restored by Admin!", Toast.LENGTH_SHORT).show()
+            }
+            currentChannel?.let { playChannel(it, forceRefreshStream = true) }
+                ?: renderFilteredChannels(autoPlayFirst = true)
+        } else if (showUnlockedToast) {
+            Toast.makeText(this, "Account is active!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // =========================================================================
+    // 1-SECOND WATCH TIMER, 15-SECOND HEARTBEAT & ACCOUNT WATCH TIME DIALOG
+    // =========================================================================
+
+    private fun startWatchAndHeartbeatLoops() {
+        watchTickJob?.cancel()
+        watchTickJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                val ch = currentChannel
+                if (!isUserBlocked && !isLifecyclePaused && player?.isPlaying == true && ch != null) {
+                    totalWatchSeconds += 1L
+                    pendingWatchDelta += 1
+                    channelWatchHistory[ch.name] = (channelWatchHistory[ch.name] ?: 0L) + 1L
+                    updateTelemetryViews()
+                    if (totalWatchSeconds % 5L == 0L) {
+                        store.saveWatchSeconds(totalWatchSeconds)
+                        store.saveChannelHistory(channelWatchHistory)
+                    }
+                }
+            }
+        }
+
+        heartbeatJob?.cancel()
+        heartbeatJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(15_000L)
+                if (!isLifecyclePaused && isOnline()) {
+                    sendHeartbeatNow()
+                }
+            }
+        }
+    }
+
+    private suspend fun sendHeartbeatNow() {
+        val uid = store.getUserId() ?: return
+        if (!isOnline() || store.getUsername().isNullOrBlank()) return
+
+        val delta = pendingWatchDelta
+        pendingWatchDelta = 0
+        val ch = currentChannel
+
+        try {
+            val res = api.sendHeartbeat(
+                userId = uid,
+                channelId = ch?.id.orEmpty(),
+                channelName = ch?.name ?: "Idle",
+                watchDelta = delta,
+                network = store.getNetwork(),
+                favorites = store.getFavoriteIds()
+            )
+            if (res == null) {
+                pendingWatchDelta += delta
+                return
+            }
+
+            if (res.blocked) {
+                enforceBlockedState(res.blockReason)
+            } else {
+                clearBlockedState(showUnlockedToast = false)
+            }
+
+            if (res.warningMsg.isNotBlank() && !res.warningAcked) {
+                showWarningBanner(res.warningMsg)
+            }
+            if (!res.tickerText.isNullOrBlank()) {
+                applyLiveTicker(res.tickerText)
+            }
+            if (res.latestAdminChatId > 0L) {
+                store.saveLatestAdminChatId(res.latestAdminChatId)
+                updateChatUnreadBadge()
+            }
+            if (res.watchSeconds > totalWatchSeconds) {
+                totalWatchSeconds = res.watchSeconds
+                store.saveWatchSeconds(totalWatchSeconds)
+                updateTelemetryViews()
+            }
+        } catch (_: Exception) {
+            pendingWatchDelta += delta
+        }
+    }
+
+    private fun showAccountWatchDialog() {
         if (isFinishing || isDestroyed) return
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_account_info, null)
+        val tvName = view.findViewById<TextView>(R.id.tvAccNameHeader)
+        val tvIdNet = view.findViewById<TextView>(R.id.tvAccIdAndNetwork)
+        val tvWatch = view.findViewById<TextView>(R.id.tvAccWatchTime)
+        val tvDevice = view.findViewById<TextView>(R.id.tvAccDeviceLabel)
+        val tvCount = view.findViewById<TextView>(R.id.tvAccCommunityCount)
+        val tvTopTitle = view.findViewById<TextView>(R.id.tvTopWatchedTitle)
+        val llHistory = view.findViewById<LinearLayout>(R.id.llWatchedChannels)
+
+        val name = store.getUsername() ?: "Guest"
+        val uid = store.getUserId() ?: "------"
+        val netLabel = if (store.getNetwork() == "jazz_tv") "Jazz TV" else "Zong TV"
+        val total = store.getTotalUsers()
+
+        tvName.text = name
+        tvIdNet.text = "Account ID: #$uid · $netLabel"
+        tvWatch.text = LocalStore.formatWatchDuration(totalWatchSeconds)
+        tvDevice.text = "Device: ${api.getDeviceLabel()}"
+        tvCount.text = if (total > 0) "Total Family Members: $total" else "Synced with markoking.free.nf"
+
+        val sortedHistory = channelWatchHistory.entries
+            .sortedByDescending { it.value }
+            .take(6)
+
+        if (sortedHistory.isEmpty()) {
+            tvTopTitle.visibility = View.GONE
+        } else {
+            tvTopTitle.visibility = View.VISIBLE
+            sortedHistory.forEach { (chName, secs) ->
+                val row = TextView(this).apply {
+                    text = "• $chName — ${LocalStore.formatWatchDuration(secs)}"
+                    setTextColor(ContextCompat.getColor(context, R.color.marko_white))
+                    textSize = 12f
+                    setPadding(0, 6, 0, 6)
+                }
+                llHistory.addView(row)
+            }
+        }
+
+        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MarkoKing_Dialog)
+            .setTitle("My Account & Watch Time")
+            .setView(view)
+            .setNeutralButton("Support Chat") { _, _ -> showAdminChatDialog() }
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun showWelcomeDialog() {
+        if (isFinishing || isDestroyed || isUserBlocked) return
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_welcome, null)
         val tvInfo = view.findViewById<TextView>(R.id.tvWelcomeUserInfo)
         val btnWa = view.findViewById<View>(R.id.btnWelcomeWhatsapp)
@@ -1700,25 +2247,23 @@ class MainActivity : AppCompatActivity() {
         val cbHide = view.findViewById<CheckBox>(R.id.cbDontShowWelcome)
 
         val name = store.getUsername() ?: "Guest"
+        val uid = store.getUserId() ?: "------"
         val total = store.getTotalUsers()
-        tvInfo.text = if (total > 0) "Hi, $name · $total Family Members" else "Hi, $name · Live TV Ready"
+        tvInfo.text = if (total > 0) "Hi, $name (#$uid) · $total Family Members" else "Hi, $name (#$uid) · Live TV Ready"
 
-        btnWa.setOnClickListener {
-            openWhatsappChannel()
-        }
+        btnWa.setOnClickListener { openWhatsappChannel() }
+        btnShare.setOnClickListener { shareApp() }
 
-        btnShare.setOnClickListener {
-            shareApp()
-        }
-
-        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MarkoKing_Dialog)
+        val dlg = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MarkoKing_Dialog)
             .setView(view)
             .setPositiveButton("Start Watching") { _, _ ->
                 if (cbHide.isChecked) {
                     store.setWelcomeHidden(true)
                 }
             }
-            .show()
+            .create()
+        welcomeDialog = dlg
+        dlg.show()
     }
 
     private fun startAdminPolling() {
@@ -1727,7 +2272,7 @@ class MainActivity : AppCompatActivity() {
         adminPollingJob = lifecycleScope.launch {
             while (isActive) {
                 val userId = store.getUserId()
-                if (!userId.isNullOrBlank() && isOnline()) {
+                if (!userId.isNullOrBlank() && isOnline() && !isUserBlocked) {
                     try {
                         val popups = api.checkAdminPopups(userId)
                         for (p in popups) {
@@ -1758,7 +2303,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAdminPopupDialog(popup: AdminPopup, title: String) {
-        if (isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed || isUserBlocked) return
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_admin_popup, null)
         val tvTitle = view.findViewById<TextView>(R.id.tvPopupTitle)
         val tvBody = view.findViewById<TextView>(R.id.tvPopupMessage)
@@ -1795,7 +2340,7 @@ class MainActivity : AppCompatActivity() {
                     val user = store.getUsername() ?: "Guest"
                     val uid = store.getUserId() ?: "000000"
                     lifecycleScope.launch {
-                        val ok = api.sendChat(user, uid, "", "Reply from Pop-up: $reply")
+                        val ok = api.sendChat(user, uid, store.getUserWhatsapp(), "Reply from Pop-up: $reply")
                         Toast.makeText(
                             this@MainActivity,
                             if (ok) "Reply sent to Admin!" else "Failed to send reply",
@@ -1828,12 +2373,19 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showAdminChatDialog() {
+    private fun showAdminChatDialog(prefill: String = "") {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_admin_chat, null)
         val container = view.findViewById<LinearLayout>(R.id.chatMessagesContainer)
         val etWa = view.findViewById<EditText>(R.id.etChatWhatsapp)
         val etMsg = view.findViewById<EditText>(R.id.etChatMessage)
         val btnSend = view.findViewById<View>(R.id.btnSendChat)
+
+        val savedWa = store.getUserWhatsapp()
+        if (savedWa.isNotBlank()) etWa.setText(savedWa)
+        if (prefill.isNotBlank()) {
+            etMsg.setText(prefill)
+            etMsg.setSelection(prefill.length)
+        }
 
         val user = store.getUsername() ?: "Guest"
         val uid = store.getUserId() ?: "000000"
@@ -1851,9 +2403,21 @@ class MainActivity : AppCompatActivity() {
                         }
                         container.addView(emptyTv)
                     } else {
+                        var maxAdminId = 0L
                         chats.forEach { c ->
+                            if (c.fromAdmin && c.id > maxAdminId) {
+                                maxAdminId = c.id
+                            }
+                            val timeStr = c.date?.takeIf { it.isNotBlank() } ?: c.createdAt.orEmpty()
                             val tv = TextView(this@MainActivity).apply {
-                                text = if (c.fromAdmin) "Admin: ${c.msg}" else "You: ${c.msg}"
+                                text = buildString {
+                                    append(if (c.fromAdmin) "Support: " else "You: ")
+                                    append(c.msg)
+                                    if (timeStr.isNotBlank()) {
+                                        append("\n")
+                                        append(timeStr)
+                                    }
+                                }
                                 setTextColor(
                                     ContextCompat.getColor(
                                         context,
@@ -1865,6 +2429,10 @@ class MainActivity : AppCompatActivity() {
                             }
                             container.addView(tv)
                         }
+                        if (maxAdminId > 0L) {
+                            store.saveLastSeenAdminChatId(maxAdminId)
+                            updateChatUnreadBadge()
+                        }
                     }
                 } catch (_: Exception) {
                 }
@@ -1872,6 +2440,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         loadMessages()
+        activeChatPollJob?.cancel()
+        activeChatPollJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(4_000L)
+                if (isOnline()) loadMessages()
+            }
+        }
 
         btnSend.setOnClickListener {
             val msg = etMsg.text.toString().trim()
@@ -1880,6 +2455,7 @@ class MainActivity : AppCompatActivity() {
                 etMsg.error = "Write a message"
                 return@setOnClickListener
             }
+            if (wa.isNotBlank()) store.saveUserWhatsapp(wa)
             btnSend.isEnabled = false
             lifecycleScope.launch {
                 val ok = api.sendChat(user, uid, wa, msg)
@@ -1894,11 +2470,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MarkoKing_Dialog)
-            .setTitle("Admin Support & Feedback ($user · ID $uid)")
+        val dlg = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MarkoKing_Dialog)
+            .setTitle("Admin Support & Feedback ($user · #$uid)")
             .setView(view)
             .setNegativeButton("Close", null)
-            .show()
+            .create()
+        dlg.setOnDismissListener {
+            activeChatPollJob?.cancel()
+            activeChatPollJob = null
+        }
+        dlg.show()
     }
 
     private fun updateNotificationBadge() {
@@ -1950,14 +2531,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isLifecyclePaused = false
         binding.markoLiveBackdrop.setAnimationsActive(true)
-        if (isOnline() && System.currentTimeMillis() - lastAutoSyncAtMs > 15_000L) {
-            syncFromWebsite(manual = false)
+        if (isOnline()) {
+            verifyServerAccountAndStatus(showToastIfUnblocked = false, promptRegisterIfMissing = false)
+            if (!isUserBlocked && System.currentTimeMillis() - lastAutoSyncAtMs > 15_000L) {
+                syncFromWebsite(manual = false)
+            }
         }
     }
 
     override fun onPause() {
         super.onPause()
+        isLifecyclePaused = true
+        store.saveWatchSeconds(totalWatchSeconds)
+        store.saveChannelHistory(channelWatchHistory)
         binding.markoLiveBackdrop.setAnimationsActive(false)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !isInPictureInPictureMode) {
             player?.pause()
@@ -1969,6 +2557,9 @@ class MainActivity : AppCompatActivity() {
         adminPollingJob?.cancel()
         autoSyncJob?.cancel()
         channelCheckJob?.cancel()
+        heartbeatJob?.cancel()
+        watchTickJob?.cancel()
+        activeChatPollJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         playerA?.release()
         playerB?.release()

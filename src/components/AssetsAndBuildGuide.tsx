@@ -15,13 +15,13 @@ const ICON_VARIANTS = [
 ];
 
 const REQUIREMENT_CHECKLIST = [
+  'Strict IP-Based Single Account Binding (api.php?action=get_ip & register_user): Automatically restores your existing account on the same IP without leaking IP addresses in the user UI',
+  'Real-Time Admin Warning Banner & Full-Screen Account/IP Ban Lock Screen with "OK, Understood" acknowledgment, Support Appeal Chat, and instant Unblock check',
+  'Live 15-Second Heartbeat Telemetry: Tracks total Watch Time, per-channel history, current playing channel, device model, and server-synced Favorites',
+  'Live Announcement Marquee Ticker synced from Admin Panel + Bundled Offline Fallback Channels (channels_fallback.json) + Admin Hidden channel filtering',
   'Pro Media3 ExoPlayer 1.5.1 Dual-Player Seamless Switching: Current channel keeps playing live until next channel is ready to play',
-  'Real-Time Automatic Website API Sync (every 30s + on resume): Automatically updates channels, stream links, and app version updates',
-  'Single stylish color-coded Network Speed meter (KB/s & MB/s) + Loading % over animated MarkoKING Live TV colorful bubbles backdrop',
-  'Automatic Channel Online/Offline health checker (GET #EXTM3U verification + live playback feedback) shown on every channel logo',
-  '3-Dot Menu (⋮) featuring Share App, WhatsApp Channel, Chats, and Channels Load (refresh & re-probe)',
-  'Sensor Auto-Rotate screen (onConfigurationChanged) + MX Pro gestures (Brightness, Volume, Seek, 2.0x Boost, ★ Favorites, Sleep Timer)',
-  'App Opening Welcome screen, Smart Network Auto Quality (Full HD / Normal / Low), Admin Popups/Chat API, & Offline Cache',
+  '3-Dot Menu (⋮) featuring My Account & Watch Time, Chats (with unread reply indicator), Sleep Timer, Channels Load, WhatsApp Channel, and Share App',
+  'Sensor Auto-Rotate screen + MX Pro gestures (Brightness, Volume, Seek, 2.0x Boost), Online/Offline badges, Recent & Favorites tabs, and Channel Request in Chat',
 ];
 
 export default function AssetsAndBuildGuide({ zipUrl, zipSizeBytes }: AssetsAndBuildGuideProps) {

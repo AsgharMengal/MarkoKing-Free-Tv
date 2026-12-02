@@ -1,5 +1,6 @@
 package com.markoking.livetv.model
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 
 data class RawChannel(
@@ -10,7 +11,8 @@ data class RawChannel(
     @SerializedName("logo") val logo: String = "",
     @SerializedName("base_link") val baseLink: String? = null,
     @SerializedName("main_link") val mainLink: String? = null,
-    @SerializedName("fast_link") val fastLink: String? = null
+    @SerializedName("fast_link") val fastLink: String? = null,
+    @SerializedName("hidden") val hidden: Boolean = false
 ) {
     fun buildQualityLinks(): LinkedHashMap<String, String> {
         val links = LinkedHashMap<String, String>()
@@ -99,8 +101,17 @@ data class RawChannel(
     fun uniqueKey(): String = "${network}_${id}"
 
     fun contentSignature(): String =
-        listOf(network, id, name, mainCategory, logo, baseLink.orEmpty(), mainLink.orEmpty(), fastLink.orEmpty())
-            .joinToString("|")
+        listOf(
+            network,
+            id,
+            name,
+            mainCategory,
+            logo,
+            baseLink.orEmpty(),
+            mainLink.orEmpty(),
+            fastLink.orEmpty(),
+            hidden.toString()
+        ).joinToString("|")
 }
 
 enum class ChannelStatus {
@@ -111,6 +122,7 @@ enum class ChannelStatus {
 
 data class VersionResponse(
     @SerializedName("version") val version: String? = null,
+    @SerializedName("ticker_text") val tickerText: String? = null,
     @SerializedName("app_version") val appVersion: String? = null,
     @SerializedName("apk_url") val apkUrl: String? = null,
     @SerializedName("update_url") val updateUrl: String? = null,
@@ -123,6 +135,71 @@ data class VersionResponse(
             ?: updateUrl?.takeIf { it.isNotBlank() }
             ?: downloadUrl?.takeIf { it.isNotBlank() }
 }
+
+data class ExistingUserPayload(
+    @SerializedName("id") val id: String = "",
+    @SerializedName("name") val name: String = "Guest",
+    @SerializedName("network") val network: String = "jazz_tv",
+    @SerializedName("blocked") val blocked: Boolean = false,
+    @SerializedName("block_reason") val blockReason: String = "",
+    @SerializedName("warning_msg") val warningMsg: String = "",
+    @SerializedName("warning_acked") val warningAcked: Boolean = true,
+    @SerializedName("watch_seconds") val watchSeconds: Long = 0L,
+    @SerializedName("channel_history") val channelHistoryRaw: JsonElement? = null,
+    @SerializedName("favorites") val favorites: List<String> = emptyList(),
+    @SerializedName("last_channel_id") val lastChannelId: String = "",
+    @SerializedName("latest_admin_chat_id") val latestAdminChatId: Long = 0L
+) {
+    fun parsedChannelHistory(): Map<String, Long> {
+        val el = channelHistoryRaw ?: return emptyMap()
+        if (!el.isJsonObject) return emptyMap()
+        val result = LinkedHashMap<String, Long>()
+        for ((k, v) in el.asJsonObject.entrySet()) {
+            try {
+                result[k] = v.asLong.coerceAtLeast(0L)
+            } catch (_: Exception) {
+            }
+        }
+        return result
+    }
+}
+
+data class IpStatusResponse(
+    @SerializedName("ip_detected") val ipDetected: Boolean = false,
+    @SerializedName("has_account") val hasAccount: Boolean = false,
+    @SerializedName("existing_user") val existingUser: ExistingUserPayload? = null,
+    @SerializedName("device") val device: String? = null,
+    @SerializedName("blocked") val blocked: Boolean = false,
+    @SerializedName("block_reason") val blockReason: String = "",
+    @SerializedName("version") val version: String? = null,
+    @SerializedName("ticker_text") val tickerText: String? = null
+)
+
+data class RegisterResponse(
+    @SerializedName("userid") val userid: String = "",
+    @SerializedName("username") val username: String = "",
+    @SerializedName("network") val network: String = "jazz_tv",
+    @SerializedName("existing_account") val existingAccount: Boolean = false,
+    @SerializedName("device") val device: String? = null,
+    @SerializedName("total_users") val totalUsers: Int? = null,
+    @SerializedName("blocked") val blocked: Boolean = false,
+    @SerializedName("block_reason") val blockReason: String = "",
+    @SerializedName("warning_msg") val warningMsg: String = "",
+    @SerializedName("warning_acked") val warningAcked: Boolean = true,
+    @SerializedName("watch_seconds") val watchSeconds: Long = 0L,
+    @SerializedName("favorites") val favorites: List<String> = emptyList()
+)
+
+data class HeartbeatResponse(
+    @SerializedName("blocked") val blocked: Boolean = false,
+    @SerializedName("block_reason") val blockReason: String = "",
+    @SerializedName("warning_msg") val warningMsg: String = "",
+    @SerializedName("warning_acked") val warningAcked: Boolean = true,
+    @SerializedName("version") val version: String? = null,
+    @SerializedName("ticker_text") val tickerText: String? = null,
+    @SerializedName("watch_seconds") val watchSeconds: Long = 0L,
+    @SerializedName("latest_admin_chat_id") val latestAdminChatId: Long = 0L
+)
 
 data class UserStatsResponse(
     @SerializedName("total_users") val totalUsers: Int? = null,
@@ -144,8 +221,11 @@ data class PopupsResponse(
 )
 
 data class ChatMessage(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("user") val user: String? = null,
     @SerializedName("msg") val msg: String = "",
     @SerializedName("from_admin") val fromAdmin: Boolean = false,
+    @SerializedName("date") val date: String? = null,
     @SerializedName("created_at") val createdAt: String? = null
 )
 

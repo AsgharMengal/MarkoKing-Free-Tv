@@ -1,19 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:id="@+id/menu_share_app"
-        android:icon="@drawable/ic_share_24"
-        android:title="Share App" />
-    <item
-        android:id="@+id/menu_whatsapp_channel"
-        android:icon="@drawable/ic_chat_24"
-        android:title="WhatsApp Channel" />
+        android:id="@+id/menu_account"
+        android:icon="@drawable/ic_person_24"
+        android:title="My Account &amp; Watch Time" />
     <item
         android:id="@+id/menu_chats"
         android:icon="@drawable/ic_chat_24"
         android:title="Chats" />
     <item
+        android:id="@+id/menu_sleep_timer"
+        android:icon="@drawable/ic_timer_24"
+        android:title="Sleep Timer" />
+    <item
         android:id="@+id/menu_channels_load"
         android:icon="@drawable/ic_sync_24"
         android:title="Channels Load" />
+    <item
+        android:id="@+id/menu_whatsapp_channel"
+        android:icon="@drawable/ic_chat_24"
+        android:title="WhatsApp Channel" />
+    <item
+        android:id="@+id/menu_share_app"
+        android:icon="@drawable/ic_share_24"
+        android:title="Share App" />
 </menu>

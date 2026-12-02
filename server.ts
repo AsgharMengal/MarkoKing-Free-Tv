@@ -106,7 +106,7 @@ interface AndroidSourceFile {
 
 function collectAndroidFiles(): AndroidSourceFile[] {
   const results: AndroidSourceFile[] = [];
-  const textExtensions = new Set(['.kt', '.xml', '.kts', '.properties', '.pro', '.yml', '.md']);
+  const textExtensions = new Set(['.kt', '.xml', '.kts', '.properties', '.pro', '.yml', '.md', '.json']);
 
   function walk(dir: string) {
     if (!fs.existsSync(dir)) return;
@@ -201,8 +201,13 @@ async function createServer() {
         fetchUpstreamApi('/api.php?action=check_version'),
         fetchUpstreamApi('/api.php'),
       ]);
+      const parsedChannels = JSON.parse(channelsRaw || '[]') as Array<{ hidden?: boolean }>;
+      const visibleChannels = Array.isArray(parsedChannels)
+        ? parsedChannels.filter((c) => !c.hidden)
+        : [];
       const parsedVersion = JSON.parse(versionRaw || '{}') as {
         version?: string;
+        ticker_text?: string;
         app_version?: string;
         apk_url?: string;
         update_url?: string;
@@ -212,11 +217,88 @@ async function createServer() {
       };
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        channels: JSON.parse(channelsRaw || '[]'),
-        version: parsedVersion.version || '3.2',
+        channels: visibleChannels,
+        version: parsedVersion.version || '7.1',
+        tickerText: parsedVersion.ticker_text || '',
         versionInfo: parsedVersion,
         totalUsers: (JSON.parse(usersRaw || '{}') as { total_users?: number }).total_users || 0,
       });
+    } catch (err) {
+      res.status(502).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/marko-tv/ip-status', async (req, res) => {
+    try {
+      const device = String(req.query.device || 'Android Mobile');
+      const raw = await fetchUpstreamApi(
+        `/api.php?action=get_ip&device=${encodeURIComponent(device)}&_t=${Date.now()}`
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/json').send(raw || '{"has_account":false,"blocked":false}');
+    } catch (err) {
+      res.status(502).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/marko-tv/register', express.json(), async (req, res) => {
+    try {
+      const {
+        username = '',
+        userid = '',
+        wa = '',
+        device = 'Android Mobile',
+        network = 'jazz_tv',
+      } = req.body || {};
+      const raw = await fetchUpstreamApi('/api.php', 'POST', {
+        action: 'register_user',
+        username: String(username),
+        userid: String(userid),
+        wa: String(wa),
+        device: String(device),
+        network: String(network),
+      });
+      res.type('application/json').send(raw || '{}');
+    } catch (err) {
+      res.status(502).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/marko-tv/heartbeat', express.json(), async (req, res) => {
+    try {
+      const {
+        userid = '',
+        channel_id = '',
+        channel_name = 'Idle',
+        watch_seconds = 0,
+        network = 'jazz_tv',
+        device = 'Android Mobile',
+        favorites = [],
+      } = req.body || {};
+      const raw = await fetchUpstreamApi(`/api.php?_t=${Date.now()}`, 'POST', {
+        action: 'heartbeat',
+        userid: String(userid),
+        channel_id: String(channel_id),
+        channel_name: String(channel_name),
+        watch_seconds: String(watch_seconds),
+        network: String(network),
+        device: String(device),
+        favorites: Array.isArray(favorites) ? JSON.stringify(favorites) : String(favorites || '[]'),
+      });
+      res.type('application/json').send(raw || '{"blocked":false}');
+    } catch (err) {
+      res.status(502).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/marko-tv/ack-warning', express.json(), async (req, res) => {
+    try {
+      const { userid = '' } = req.body || {};
+      const raw = await fetchUpstreamApi('/api.php', 'POST', {
+        action: 'ack_warning',
+        userid: String(userid),
+      });
+      res.type('application/json').send(raw || '{"success":true}');
     } catch (err) {
       res.status(502).json({ error: (err as Error).message });
     }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
+  AlertTriangle,
   BatteryCharging,
   Bell,
   ChevronLeft,
@@ -18,6 +19,7 @@ import {
   RotateCw,
   Search,
   Share2,
+  ShieldAlert,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -25,6 +27,7 @@ import {
   Star,
   Sun,
   Tv,
+  User,
   Volume2,
   VolumeX,
   Wifi,
@@ -40,11 +43,14 @@ interface ApiChannel {
   base_link?: string;
   main_link?: string;
   fast_link?: string;
+  hidden?: boolean;
 }
 
 interface ChatItem {
+  id?: number;
   msg: string;
   from_admin: boolean;
+  date?: string;
 }
 
 type ShellStage = 'splash' | 'live' | 'offline';
@@ -52,6 +58,7 @@ type AspectMode = 'contain' | 'cover' | 'fill';
 
 const CATEGORIES = [
   'all',
+  'recent',
   'favorites',
   'sports',
   'news',
@@ -62,6 +69,16 @@ const CATEGORIES = [
   'music',
   'others',
 ];
+
+function formatWatchDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(r).padStart(2, '0')}s`;
+  if (m > 0) return `${String(m).padStart(2, '0')}m ${String(r).padStart(2, '0')}s`;
+  return `${String(r).padStart(2, '0')}s`;
+}
 
 const SPEEDS = [0.5, 1.0, 1.25, 1.5, 2.0];
 
@@ -136,12 +153,44 @@ export default function DevicePreview() {
       return [];
     }
   });
-  const [version, setVersion] = useState('3.2');
+  const [version, setVersion] = useState('7.1');
   const [totalUsers, setTotalUsers] = useState(0);
   const [network, setNetwork] = useState<'jazz_tv' | 'zong_tv'>('jazz_tv');
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [activeChannel, setActiveChannel] = useState<ApiChannel | null>(null);
+  const [recentIds, setRecentIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('marko_sim_recent') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  // Account IP Binding, Warning, Block Lock & Telemetry State
+  const [userId, setUserId] = useState<string>(() => localStorage.getItem('marko_sim_userid') || '');
+  const [username, setUsername] = useState<string>(() => localStorage.getItem('marko_sim_username') || '');
+  const [showRegisterModal, setShowRegisterModal] = useState(false);
+  const [registerName, setRegisterName] = useState('');
+  const [registerWa, setRegisterWa] = useState('');
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [watchSeconds, setWatchSeconds] = useState<number>(() =>
+    parseInt(localStorage.getItem('marko_sim_watch_sec') || '0', 10)
+  );
+  const [channelHistory, setChannelHistory] = useState<Record<string, number>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('marko_sim_ch_hist') || '{}');
+    } catch {
+      return {};
+    }
+  });
+  const [tickerText, setTickerText] = useState(
+    'Welcome to MarkoKING Live TV! Watch Free Live Sports, News, Dramas & Islamic Channels.'
+  );
+  const [warningMsg, setWarningMsg] = useState<string | null>(null);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [blockReason, setBlockReason] = useState('Your account has been restricted by Admin.');
+  const [hasUnreadChat, setHasUnreadChat] = useState(false);
 
   // Player & Auto-rotate state
   const [isLandscape, setIsLandscape] = useState(false);
@@ -186,11 +235,15 @@ export default function DevicePreview() {
   const hlsRefB = useRef<Hls | null>(null);
   const activeSlotRef = useRef<0 | 1>(0);
   const lastChannelsSigRef = useRef<string>('');
-  const lastVersionRef = useRef<string>('3.2');
+  const lastVersionRef = useRef<string>('7.1');
   const pendingTimerRef = useRef<number | null>(null);
   const bytesThisSecondRef = useRef(0);
   const lastEstimatedBpsRef = useRef(0);
   const verifiedOnlineAtRef = useRef<Record<string, number>>({});
+  const pendingWatchDeltaRef = useRef(0);
+  const latestAdminChatIdRef = useRef<number>(
+    parseInt(localStorage.getItem('marko_sim_seen_chat_id') || '0', 10)
+  );
 
   const getSlotVideo = (slot: 0 | 1) => (slot === 0 ? videoRefA.current : videoRefB.current);
   const getSlotHls = (slot: 0 | 1) => (slot === 0 ? hlsRefA.current : hlsRefB.current);
@@ -377,11 +430,12 @@ export default function DevicePreview() {
         setVersion(data.version);
       }
 
+      if (data.tickerText) setTickerText(data.tickerText);
       const vInfo = data.versionInfo as
         | { app_version?: string; apk_url?: string; update_url?: string; download_url?: string; message?: string }
         | undefined;
       const dlUrl = vInfo?.apk_url || vInfo?.update_url || vInfo?.download_url;
-      if (vInfo?.app_version && vInfo.app_version !== '2.0.1') {
+      if (vInfo?.app_version && vInfo.app_version !== '3.0.0') {
         setAutoUpdateModal({
           version: vInfo.app_version,
           message: vInfo.message || 'New MarkoKING Live Tv update available from markoking.free.nf',
@@ -397,10 +451,56 @@ export default function DevicePreview() {
     }
   };
 
+  const checkIpAccountStatus = async (showRestoredToast = false) => {
+    try {
+      const res = await fetch('/api/marko-tv/ip-status?device=Android+Mobile', { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data.ticker_text) setTickerText(data.ticker_text);
+      if (data.blocked) {
+        setIsBlocked(true);
+        setBlockReason(data.block_reason || 'Your access has been restricted by Admin.');
+        return data;
+      }
+      if (data.has_account && data.existing_user?.id) {
+        const ex = data.existing_user;
+        const idStr = String(ex.id);
+        setUserId(idStr);
+        setUsername(ex.name || 'Member');
+        localStorage.setItem('marko_sim_userid', idStr);
+        localStorage.setItem('marko_sim_username', ex.name || 'Member');
+        if (typeof ex.watch_seconds === 'number' && ex.watch_seconds > watchSeconds) {
+          setWatchSeconds(ex.watch_seconds);
+          localStorage.setItem('marko_sim_watch_sec', String(ex.watch_seconds));
+        }
+        if (ex.channel_history && !Array.isArray(ex.channel_history)) {
+          setChannelHistory(ex.channel_history);
+          localStorage.setItem('marko_sim_ch_hist', JSON.stringify(ex.channel_history));
+        }
+        if (ex.warning_msg && !ex.warning_acked) {
+          setWarningMsg(ex.warning_msg);
+        }
+        if (ex.latest_admin_chat_id && ex.latest_admin_chat_id > latestAdminChatIdRef.current) {
+          setHasUnreadChat(true);
+        }
+        if (showRestoredToast) {
+          showToast(`Welcome back, ${ex.name}! (#${idStr})`);
+        }
+      } else if (!localStorage.getItem('marko_sim_username')) {
+        setShowRegisterModal(true);
+      }
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setStage('live');
-      setShowWelcome(true);
+      if (localStorage.getItem('marko_sim_username')) {
+        setShowWelcome(true);
+      }
     }, 850);
     if (channels.length > 0) {
       lastChannelsSigRef.current = channels
@@ -412,6 +512,7 @@ export default function DevicePreview() {
       checkChannelsHealth(channels);
     }
     syncChannelsFromWebsite(false, false);
+    checkIpAccountStatus(false);
 
     // Real-time background API auto-sync every 25 seconds
     const pollId = window.setInterval(() => {
@@ -424,6 +525,65 @@ export default function DevicePreview() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 1-second Watch Time ticker + 15-second heartbeat telemetry
+  useEffect(() => {
+    const watchTimer = window.setInterval(() => {
+      if (!isBlocked && isPlaying && activeChannel) {
+        pendingWatchDeltaRef.current += 1;
+        setWatchSeconds((prev) => {
+          const next = prev + 1;
+          if (next % 5 === 0) localStorage.setItem('marko_sim_watch_sec', String(next));
+          return next;
+        });
+        setChannelHistory((prev) => {
+          const next = { ...prev, [activeChannel.name]: (prev[activeChannel.name] || 0) + 1 };
+          localStorage.setItem('marko_sim_ch_hist', JSON.stringify(next));
+          return next;
+        });
+      }
+    }, 1000);
+
+    const hbTimer = window.setInterval(async () => {
+      if (!userId || stage === 'offline') return;
+      const delta = pendingWatchDeltaRef.current;
+      pendingWatchDeltaRef.current = 0;
+      try {
+        const res = await fetch('/api/marko-tv/heartbeat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userid: userId,
+            channel_id: activeChannel?.id || '',
+            channel_name: activeChannel?.name || 'Idle',
+            watch_seconds: delta,
+            network,
+            device: 'Android Mobile',
+            favorites,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.blocked) {
+            setIsBlocked(true);
+            setBlockReason(data.block_reason || 'Blocked by Admin.');
+          }
+          if (data.warning_msg && !data.warning_acked) setWarningMsg(data.warning_msg);
+          if (data.ticker_text) setTickerText(data.ticker_text);
+          if (data.latest_admin_chat_id && data.latest_admin_chat_id > latestAdminChatIdRef.current) {
+            setHasUnreadChat(true);
+          }
+        }
+      } catch {
+        pendingWatchDeltaRef.current += delta;
+      }
+    }, 15_000);
+
+    return () => {
+      window.clearInterval(watchTimer);
+      window.clearInterval(hbTimer);
+    };
+  }, [isBlocked, isPlaying, activeChannel, userId, stage, network, favorites]);
 
   // Per-second KB/s & MB/s real-time network speed sampler + Smart Auto ABR adjustment
   useEffect(() => {
@@ -464,16 +624,21 @@ export default function DevicePreview() {
   }, [stage, isPlaying, selectedLevel]);
 
   const filteredChannels = useMemo(() => {
-    return channels
-      .filter((ch) => ch.network === network)
+    const base = channels
+      .filter((ch) => !ch.hidden && ch.network === network)
       .filter((ch) => {
         if (category === 'all') return true;
+        if (category === 'recent') return recentIds.includes(ch.id);
         if (category === 'favorites') return favorites.includes(ch.id);
         return ch.main_category?.toLowerCase() === category;
       })
-      .filter((ch) => !search.trim() || ch.name.toLowerCase().includes(search.toLowerCase()))
-      .sort((a, b) => (favorites.includes(a.id) ? 0 : 1) - (favorites.includes(b.id) ? 0 : 1));
-  }, [channels, network, category, search, favorites]);
+      .filter((ch) => !search.trim() || ch.name.toLowerCase().includes(search.toLowerCase()));
+
+    if (category === 'recent') {
+      return [...base].sort((a, b) => recentIds.indexOf(a.id) - recentIds.indexOf(b.id));
+    }
+    return base.sort((a, b) => (favorites.includes(a.id) ? 0 : 1) - (favorites.includes(b.id) ? 0 : 1));
+  }, [channels, network, category, search, favorites, recentIds]);
 
   const destroySlot = (slot: 0 | 1) => {
     const h = getSlotHls(slot);
@@ -620,7 +785,17 @@ export default function DevicePreview() {
    * When a channel is already playing live, keep it playing uninterrupted while
    * preparing the newly selected channel in standby; switch live only once ready!
    */
+  const recordRecent = (chId: string) => {
+    setRecentIds((prev) => {
+      const next = [chId, ...prev.filter((id) => id !== chId)].slice(0, 20);
+      localStorage.setItem('marko_sim_recent', JSON.stringify(next));
+      return next;
+    });
+  };
+
   const requestChannelSwitch = (ch: ApiChannel, forceReload = false) => {
+    if (isBlocked) return;
+    recordRecent(ch.id);
     if (!forceReload && activeChannel?.id === ch.id && activeChannel?.network === ch.network && isPlaying) {
       return;
     }
@@ -852,12 +1027,21 @@ export default function DevicePreview() {
     window.setTimeout(() => setHudOverlay(null), 700);
   };
 
-  const handleOpenChat = async () => {
+  const handleOpenChat = async (prefill = '') => {
+    if (prefill) setChatInput(prefill);
     setShowChatModal(true);
+    const uid = userId || '123456';
     try {
-      const res = await fetch('/api/marko-tv/chat?userid=123456');
+      const res = await fetch(`/api/marko-tv/chat?userid=${encodeURIComponent(uid)}`);
       const data = await res.json();
-      setChatHistory(data.chats || []);
+      const list = (data.chats || []) as ChatItem[];
+      setChatHistory(list);
+      const maxId = list.reduce((m, c) => (c.from_admin && c.id && c.id > m ? c.id : m), 0);
+      if (maxId > 0) {
+        latestAdminChatIdRef.current = maxId;
+        localStorage.setItem('marko_sim_seen_chat_id', String(maxId));
+        setHasUnreadChat(false);
+      }
     } catch {
       setChatHistory([]);
     }
@@ -866,16 +1050,75 @@ export default function DevicePreview() {
   const handleSendChat = async () => {
     if (!chatInput.trim()) return;
     const msg = chatInput.trim();
+    const uid = userId || '123456';
+    const uname = username || 'AndroidPreview';
     setChatInput('');
     setChatHistory((prev) => [...prev, { msg, from_admin: false }]);
     try {
       await fetch('/api/marko-tv/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'AndroidPreview', userid: '123456', msg }),
+        body: JSON.stringify({ username: uname, userid: uid, msg }),
       });
     } catch {
       // Ignore preview network failure
+    }
+  };
+
+  const handleSaveAccount = async () => {
+    const cleanName = registerName.trim();
+    if (cleanName.length < 3) {
+      showToast('Enter at least 3 characters');
+      return;
+    }
+    const genId = String(Math.floor(100000 + Math.random() * 900000));
+    try {
+      const res = await fetch('/api/marko-tv/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: cleanName,
+          userid: genId,
+          wa: registerWa.trim(),
+          device: 'Android Mobile',
+          network,
+        }),
+      });
+      const data = await res.json();
+      const finalId = String(data.userid || genId);
+      const finalName = data.username || cleanName;
+      setUserId(finalId);
+      setUsername(finalName);
+      localStorage.setItem('marko_sim_userid', finalId);
+      localStorage.setItem('marko_sim_username', finalName);
+      if (data.blocked) {
+        setIsBlocked(true);
+        setBlockReason(data.block_reason || 'Account blocked by Admin.');
+      }
+      if (data.warning_msg && !data.warning_acked) setWarningMsg(data.warning_msg);
+      if (data.total_users) setTotalUsers(data.total_users);
+      showToast(data.existing_account ? `Restored #${finalId} (${finalName})` : `Welcome, ${finalName}!`);
+    } catch {
+      setUserId(genId);
+      setUsername(cleanName);
+      localStorage.setItem('marko_sim_userid', genId);
+      localStorage.setItem('marko_sim_username', cleanName);
+    }
+    setShowRegisterModal(false);
+    setShowWelcome(true);
+  };
+
+  const handleAckWarning = async () => {
+    setWarningMsg(null);
+    if (!userId) return;
+    try {
+      await fetch('/api/marko-tv/ack-warning', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userid: userId }),
+      });
+    } catch {
+      // Ignore
     }
   };
 
@@ -1022,10 +1265,28 @@ export default function DevicePreview() {
             </button>
             <button
               type="button"
-              onClick={() => setShowWelcome(true)}
+              onClick={() => setShowAccountModal(true)}
               className="px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
             >
-              Show Welcome Popup
+              My Account &amp; Watch Time
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setWarningMsg((cur) =>
+                  cur ? null : 'Admin Warning: Please follow MarkoKING Live TV rules.'
+                )
+              }
+              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+            >
+              {warningMsg ? 'Clear Warning' : 'Test Warning Banner'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsBlocked((b) => !b)}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+            >
+              {isBlocked ? 'Unblock Account' : 'Test Ban / Block Lock'}
             </button>
             <button
               type="button"
@@ -1072,6 +1333,14 @@ export default function DevicePreview() {
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
+                  onClick={() => setShowAccountModal(true)}
+                  title="Watch Time"
+                  className="px-2 py-0.5 text-[10px] font-mono font-bold rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 cursor-pointer tabular-nums"
+                >
+                  {formatWatchDuration(watchSeconds)}
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setNetwork((n) => (n === 'jazz_tv' ? 'zong_tv' : 'jazz_tv'));
                     setCategory('all');
@@ -1094,13 +1363,62 @@ export default function DevicePreview() {
                     type="button"
                     onClick={() => setShowThreeDotMenu((v) => !v)}
                     title="More Options"
-                    className="p-1.5 text-white hover:text-cyan-300 cursor-pointer"
+                    className="p-1.5 text-white hover:text-cyan-300 cursor-pointer relative"
                   >
                     <MoreVertical className="w-4 h-4" />
+                    {hasUnreadChat && (
+                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500" />
+                    )}
                   </button>
 
                   {showThreeDotMenu && (
-                    <div className="absolute right-0 top-9 w-44 rounded-xl bg-[#161B24] border border-slate-700 p-1.5 shadow-2xl z-50 space-y-0.5">
+                    <div className="absolute right-0 top-9 w-48 rounded-xl bg-[#161B24] border border-slate-700 p-1.5 shadow-2xl z-50 space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowThreeDotMenu(false);
+                          setShowAccountModal(true);
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs text-slate-100 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                      >
+                        <User className="w-3.5 h-3.5 text-emerald-400" />
+                        My Account &amp; Watch Time
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowThreeDotMenu(false);
+                          handleOpenChat();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs text-slate-100 hover:bg-slate-800 flex items-center justify-between cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
+                          Chats
+                        </span>
+                        {hasUnreadChat && <span className="w-2 h-2 rounded-full bg-rose-500" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowThreeDotMenu(false);
+                          syncChannelsFromWebsite(true);
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs text-slate-100 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${syncing ? 'animate-spin' : ''}`} />
+                        Channels Load
+                      </button>
+                      <a
+                        href="https://whatsapp.com/channel/0029VbBJZvC5Ui2OhMKedO3m"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setShowThreeDotMenu(false)}
+                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs text-slate-100 hover:bg-slate-800 flex items-center gap-2"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+                        WhatsApp Channel
+                      </a>
                       <button
                         type="button"
                         onClick={() => {
@@ -1118,42 +1436,25 @@ export default function DevicePreview() {
                         <Share2 className="w-3.5 h-3.5 text-cyan-400" />
                         Share App
                       </button>
-                      <a
-                        href="https://whatsapp.com/channel/0029VbBJZvC5Ui2OhMKedO3m"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => setShowThreeDotMenu(false)}
-                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs text-slate-100 hover:bg-slate-800 flex items-center gap-2"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
-                        WhatsApp Channel
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowThreeDotMenu(false);
-                          handleOpenChat();
-                        }}
-                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs text-slate-100 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
-                        Chats
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowThreeDotMenu(false);
-                          syncChannelsFromWebsite(true);
-                        }}
-                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs text-slate-100 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${syncing ? 'animate-spin' : ''}`} />
-                        Channels Load
-                      </button>
                     </div>
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Admin Account Warning Banner */}
+          {!isLandscape && warningMsg && (
+            <div className="mx-2 mt-1.5 px-2.5 py-2 rounded-lg bg-amber-950/85 border border-amber-400/70 flex items-center gap-2 shrink-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="text-[11px] text-amber-100 font-medium flex-1 leading-tight">{warningMsg}</span>
+              <button
+                type="button"
+                onClick={handleAckWarning}
+                className="px-2 py-1 rounded bg-amber-400 text-slate-950 text-[10px] font-bold shrink-0 cursor-pointer"
+              >
+                OK
+              </button>
             </div>
           )}
 
@@ -1443,6 +1744,16 @@ export default function DevicePreview() {
 
           {!isLandscape && (
             <>
+              {/* Live Announcement Marquee Ticker */}
+              <div className="bg-[#10141D] border-y border-slate-800/80 px-2.5 py-1 flex items-center gap-2 shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-rose-600 text-[8px] font-bold text-white shrink-0">
+                  LIVE
+                </span>
+                <div className="flex-1 overflow-hidden whitespace-nowrap text-[10px] text-cyan-300 font-medium">
+                  <span className="inline-block truncate max-w-full">{tickerText}</span>
+                </div>
+              </div>
+
               {/* Offline Cached Indicator */}
               {stage === 'offline' && (
                 <div className="bg-rose-950/70 border-b border-rose-500/40 px-3 py-1.5 flex items-center justify-between text-[11px] text-rose-200 shrink-0">
@@ -1458,12 +1769,34 @@ export default function DevicePreview() {
               )}
 
               {/* Search & Category Bar */}
-              <div className="px-3 pt-2.5 pb-1.5 bg-[#090B0F] space-y-2 shrink-0">
+              <div className="px-3 pt-2 pb-1.5 bg-[#090B0F] space-y-2 shrink-0">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-white truncate">
+                  <span className="text-xs font-semibold text-white truncate flex-1">
                     {activeChannel?.name || 'Channels'}
                   </span>
-                  <div className="relative w-40">
+                  <button
+                    type="button"
+                    onClick={() => activeChannel && requestChannelSwitch(activeChannel, true)}
+                    title="Reload Stream"
+                    className="p-1 text-cyan-300 hover:text-white cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => activeChannel && toggleFavorite(activeChannel.id)}
+                    title="Toggle Favorite"
+                    className="p-1 cursor-pointer"
+                  >
+                    <Star
+                      className={`w-3.5 h-3.5 ${
+                        activeChannel && favorites.includes(activeChannel.id)
+                          ? 'text-amber-400 fill-amber-400'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                  </button>
+                  <div className="relative w-36">
                     <Search className="w-3.5 h-3.5 text-cyan-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
@@ -1496,8 +1829,17 @@ export default function DevicePreview() {
               {/* Live 3-Column Channel Grid */}
               <div className="flex-1 overflow-y-auto p-2.5 bg-[#090B0F]">
                 {filteredChannels.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-xs text-slate-400">
-                    {syncing ? 'Syncing channels from markoking.free.nf…' : 'No channels match your filter.'}
+                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-xs text-slate-400 space-y-2.5">
+                    <span>{syncing ? 'Syncing channels from markoking.free.nf…' : 'No channels match your filter.'}</span>
+                    {!syncing && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenChat(search ? `Please add channel: ${search}` : 'Please add channel: ')}
+                        className="px-3 py-1.5 rounded-lg border border-cyan-400/60 text-cyan-300 text-[11px] font-medium cursor-pointer"
+                      >
+                        Request Channel in Chat
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-3 gap-2">
@@ -1697,6 +2039,114 @@ export default function DevicePreview() {
                     className="px-3 py-1.5 text-xs font-semibold bg-cyan-400 text-slate-950 rounded-lg cursor-pointer"
                   >
                     Exit
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Account Registration Modal (IP Single-Account Enforced) */}
+          {showRegisterModal && !isBlocked && (
+            <div className="absolute inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
+              <div className="w-full max-w-[300px] rounded-2xl bg-[#141923] border border-cyan-400/40 p-5 space-y-3 shadow-2xl">
+                <div className="text-base font-bold text-cyan-300">Create / Restore Account</div>
+                <p className="text-[11px] text-slate-300">
+                  Enter your name to sync channels, watch time &amp; Admin support.
+                </p>
+                <input
+                  type="text"
+                  value={registerName}
+                  onChange={(e) => setRegisterName(e.target.value)}
+                  placeholder="Your Name (min 3 letters)"
+                  className="w-full px-3 py-2 text-xs bg-black border border-slate-700 rounded-lg text-white"
+                />
+                <input
+                  type="tel"
+                  value={registerWa}
+                  onChange={(e) => setRegisterWa(e.target.value)}
+                  placeholder="WhatsApp Number (optional)"
+                  className="w-full px-3 py-2 text-xs bg-black border border-slate-700 rounded-lg text-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveAccount}
+                  className="w-full py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-bold cursor-pointer"
+                >
+                  Continue
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* My Account & Watch Time Modal */}
+          {showAccountModal && (
+            <div className="absolute inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+              <div className="w-full max-w-[300px] rounded-2xl bg-[#141923] border border-slate-700 p-4 space-y-3 shadow-2xl">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-cyan-300">My Account &amp; Watch Time</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAccountModal(false)}
+                    className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="p-3 rounded-xl bg-black/60 border border-slate-800 space-y-1 text-xs">
+                  <div className="font-bold text-white">{username || 'Member'}</div>
+                  <div className="text-[11px] font-mono text-slate-400">
+                    ID: #{userId || '------'} · {network === 'jazz_tv' ? 'Jazz TV' : 'Zong TV'}
+                  </div>
+                  <div className="pt-1 text-base font-mono font-bold text-emerald-400">
+                    Watch Time: {formatWatchDuration(watchSeconds)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">Device: Android Mobile</div>
+                </div>
+                {Object.keys(channelHistory).length > 0 && (
+                  <div className="space-y-1 max-h-28 overflow-y-auto text-[11px]">
+                    <div className="font-semibold text-slate-200">Top Watched Channels:</div>
+                    {Object.entries(channelHistory)
+                      .sort((a, b) => b[1] - a[1])
+                      .slice(0, 5)
+                      .map(([chName, secs]) => (
+                        <div key={chName} className="flex justify-between text-slate-300">
+                          <span className="truncate">{chName}</span>
+                          <span className="font-mono text-cyan-300">{formatWatchDuration(secs)}</span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Full-Screen Account Ban / IP Block Lock Overlay */}
+          {isBlocked && (
+            <div className="absolute inset-0 z-50 bg-black/95 flex items-center justify-center p-5">
+              <div className="w-full max-w-[300px] rounded-2xl bg-[#190B10] border border-rose-500 p-5 text-center space-y-3 shadow-2xl">
+                <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
+                <div className="text-lg font-bold text-white">Access Restricted</div>
+                <p className="text-xs text-rose-200">{blockReason}</p>
+                <div className="inline-block px-3 py-1 rounded-full bg-black/60 border border-slate-700 text-[11px] font-mono text-cyan-300">
+                  Account ID: #{userId || '------'}
+                </div>
+                <div className="space-y-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenChat(`Account Appeal (#${userId || '000000'}): `)}
+                    className="w-full py-2 rounded-xl bg-cyan-400 text-slate-950 text-xs font-bold cursor-pointer"
+                  >
+                    Contact Support / Appeal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsBlocked(false);
+                      checkIpAccountStatus(true);
+                    }}
+                    className="w-full py-2 rounded-xl border border-slate-700 text-white text-xs font-medium cursor-pointer"
+                  >
+                    Check Unblock Status
                   </button>
                 </div>
               </div>
